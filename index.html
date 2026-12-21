@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#dcecf0" />
+  <meta name="description" content="Swaxim — Personal portfolio website featuring an interactive scroll-driven alpine boat journey, CRT-styled low-poly 3D world, and auto-updating GitHub repositories." />
+  <title>Swaxim — Personal Website</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@400;500;600;700&family=VT323&display=swap" rel="stylesheet" />
+
+  <link rel="stylesheet" href="css/styles.css" />
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body class="crt-on">
+  <!-- Full-viewport 3D stage (with instant uploaded image poster & fallback) -->
+  <div id="scene-stage" aria-hidden="true">
+    <img id="poster-fallback" src="assets/poster.jpg" alt="" decoding="async" />
+    <canvas id="webgl-canvas"></canvas>
+    <div class="crt-frame"></div>
+  </div>
+
+  <!-- Minimal top chrome (top-left progress pill removed per request) -->
+  <header class="top-chrome" aria-label="Site controls">
+    <button type="button" id="crt-toggle" class="chrome-pill crt-toggle-btn" aria-pressed="true" title="Toggle CRT scanlines and shader">
+      <span class="crt-indicator" aria-hidden="true"></span>
+      <span id="crt-toggle-label">CRT: ON</span>
+    </button>
+  </header>
+
+  <!-- Vertical chapter progress rail -->
+  <nav class="chapter-rail" aria-label="Journey chapters">
+    <ol id="chapter-rail-list"></ol>
+  </nav>
+
+  <!-- Whisper-quiet bottom scroll hint (only at 0-3%) -->
+  <div id="scroll-cue" class="scroll-cue" aria-hidden="true">
+    <span class="scroll-cue-text">SCROLL</span>
+    <span class="scroll-cue-line"></span>
+  </div>
+
+  <!-- Fixed HUD overlay layer: panels fade & slide smoothly with scroll -->
+  <main class="hud-layer" aria-label="Portfolio sections">
+    <!-- 1. Short Introduction / About Me (boat pushes off past the cabin after opening vista pause) -->
+    <section id="section-about" class="hud-section hud-section-left" data-chapter="about" aria-labelledby="about-heading">
+      <article class="hud-card content-card">
+        <p class="eyebrow">01 — ABOUT</p>
+        <h2 id="about-heading" class="section-title">Short Introduction</h2>
+        <div id="about-bio" class="prose"></div>
+
+        <div class="stats-grid" aria-label="Quick stats">
+          <div class="stat-box">
+            <span class="stat-value" id="stat-repos">—</span>
+            <span class="stat-label">Public Repos</span>
+          </div>
+          <div class="stat-box">
+            <span class="stat-value" id="stat-stars">—</span>
+            <span class="stat-label">Total Stars</span>
+          </div>
+          <div class="stat-box">
+            <span class="stat-value" id="stat-followers">—</span>
+            <span class="stat-label">Followers</span>
+          </div>
+        </div>
+
+        <div class="focus-list">
+          <p class="mini-label">CURRENTLY BUILDING</p>
+          <ul id="about-highlights"></ul>
+        </div>
+      </article>
+    </section>
+
+    <!-- 3. Skills & Tech Stack (mid-lake vista flanked by cliffs and pines) -->
+    <section id="section-skills" class="hud-section hud-section-right" data-chapter="skills" aria-labelledby="skills-heading">
+      <article class="hud-card content-card">
+        <p class="eyebrow">02 — TOOLKIT</p>
+        <h2 id="skills-heading" class="section-title">Skills &amp; Tech Stack</h2>
+        <p class="section-lead" id="skills-lead"></p>
+        <div id="skills-groups" class="skills-groups"></div>
+      </article>
+    </section>
+
+    <!-- 4. GitHub Repositories (approaching the mountain valley) -->
+    <section id="section-repos" class="hud-section hud-section-left hud-section-wide" data-chapter="repos" aria-labelledby="repos-heading">
+      <article class="hud-card content-card repos-card">
+        <div class="repos-header">
+          <div>
+            <p class="eyebrow">03 — OPEN SOURCE</p>
+            <h2 id="repos-heading" class="section-title">GitHub Repositories</h2>
+          </div>
+          <div class="repos-sync">
+            <span id="repos-sync-badge" class="sync-badge" title="Repository sync status">Syncing...</span>
+            <button type="button" id="repos-refresh-btn" class="icon-btn" aria-label="Refresh GitHub repositories" title="Check GitHub for new repositories now">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+                <polyline points="21 3 21 9 15 9"/>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="repos-controls">
+          <div class="search-wrap">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="8"/>
+              <path d="m21 21-4.3-4.3"/>
+            </svg>
+            <input id="repos-search" type="search" placeholder="Search repositories..." aria-label="Search repositories" autocomplete="off" />
+          </div>
+
+          <div class="sort-toggle" role="group" aria-label="Sort repositories">
+            <button type="button" class="sort-btn active" data-sort="updated">Recent</button>
+            <button type="button" class="sort-btn" data-sort="stars">Stars</button>
+          </div>
+        </div>
+
+        <div id="repos-filters" class="filter-pills" role="group" aria-label="Filter by language"></div>
+
+        <div id="repos-list" class="repos-list" aria-live="polite"></div>
+
+        <div class="repos-footer">
+          <span id="repos-count-label" class="mini-label"></span>
+          <a id="repos-profile-link" class="text-link" href="https://github.com/Swaxim" target="_blank" rel="noopener noreferrer">
+            View profile on GitHub →
+          </a>
+        </div>
+      </article>
+    </section>
+
+    <!-- 5. Contact / Social Links (camera lifts toward the peak with rising sun) -->
+    <section id="section-contact" class="hud-section hud-section-right" data-chapter="contact" aria-labelledby="contact-heading">
+      <article class="hud-card content-card">
+        <p class="eyebrow">04 — CONNECT</p>
+        <h2 id="contact-heading" class="section-title">Reach the Summit</h2>
+        <p class="section-lead" id="contact-lead"></p>
+
+        <div id="contact-links" class="contact-links"></div>
+
+        <div class="card-footer">
+          <span id="footer-copy"></span>
+          <button type="button" id="back-to-shore-btn" class="text-link-btn">↑ Return to shore</button>
+        </div>
+      </article>
+    </section>
+  </main>
+
+  <!-- Native scroll container driving the cinematic timeline -->
+  <div id="scroll-spacer" aria-hidden="true"></div>
+
+  <noscript>
+    <div class="noscript-banner">
+      JavaScript powers the 3D scroll journey and live GitHub repository sync. Visit
+      <a href="https://github.com/Swaxim">github.com/Swaxim</a> to explore repositories directly.
+    </div>
+  </noscript>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

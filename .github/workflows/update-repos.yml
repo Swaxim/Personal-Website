@@ -1,0 +1,113 @@
+name: Update GitHub Repositories Snapshot
+
+on:
+  schedule:
+    # Runs every 6 hours to keep data/repos.json fresh as a rate-limit-free fallback
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/update-repos.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  sync-repos:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Fetch public profile & repositories
+        env:
+          GH_USERNAME: Swaxim
+        run: |
+          node <<'EOF'
+          const fs = require("fs");
+
+          async function run() {
+            const user = process.env.GH_USERNAME;
+            const headers = {
+              Accept: "application/vnd.github+json",
+              "User-Agent": "Personal-Website-Repo-Sync"
+            };
+
+            const [profileRes, reposRes] = await Promise.all([
+              fetch(`https://api.github.com/users/${encodeURIComponent(user)}`, { headers }),
+              fetch(`https://api.github.com/users/${encodeURIComponent(user)}/repos?sort=updated&per_page=100`, { headers })
+            ]);
+
+            if (!reposRes.ok) {
+              throw new Error(`Failed to fetch repos: HTTP ${reposRes.status}`);
+            }
+
+            const profile = profileRes.ok ? await profileRes.json() : {};
+            const rawRepos = await reposRes.json();
+
+            const repos = rawRepos
+              .filter((r) => !r.fork && !r.archived)
+              .map((r) => ({
+                name: r.name,
+                description: r.description,
+                html_url: r.html_url,
+                homepage: r.homepage,
+                language: r.language,
+                stargazers_count: r.stargazers_count,
+                forks_count: r.forks_count,
+                fork: r.fork,
+                archived: r.archived,
+                updated_at: r.updated_at,
+                pushed_at: r.pushed_at,
+                topics: Array.isArray(r.topics) ? r.topics : []
+              }));
+
+            const prevPath = "data/repos.json";
+            let prevContent = null;
+            if (fs.existsSync(prevPath)) {
+              prevContent = JSON.parse(fs.readFileSync(prevPath, "utf8"));
+            }
+
+            const nextData = {
+              username: user,
+              updatedAt: new Date().toISOString(),
+              profile: {
+                login: profile.login || user,
+                followers: typeof profile.followers === "number" ? profile.followers : null,
+                public_repos: typeof profile.public_repos === "number" ? profile.public_repos : repos.length
+              },
+              repos
+            };
+
+            // Avoid noisy empty commits when repos/profile haven't changed
+            const prevComparable = prevContent ? JSON.stringify({ profile: prevContent.profile, repos: prevContent.repos }) : "";
+            const nextComparable = JSON.stringify({ profile: nextData.profile, repos: nextData.repos });
+            if (prevComparable === nextComparable) {
+              console.log("No repository changes detected.");
+              return;
+            }
+
+            fs.mkdirSync("data", { recursive: true });
+            fs.writeFileSync(prevPath, JSON.stringify(nextData, null, 2) + "\n");
+            console.log(`Updated data/repos.json with ${repos.length} repositories.`);
+          }
+
+          run().catch((err) => {
+            console.error(err);
+            process.exit(1);
+          });
+          EOF
+
+      - name: Commit updated snapshot if changed
+        run: |
+          if git diff --quiet data/repos.json; then
+            echo "data/repos.json unchanged."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/repos.json
+          git commit -m "chore: update GitHub repositories snapshot"
+          git push
