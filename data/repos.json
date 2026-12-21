@@ -1,12 +1,26 @@
 {
   "username": "Swaxim",
-  "updatedAt": "2026-12-21T13:45:00Z",
+  "updatedAt": "2026-12-21T23:58:58.762Z",
   "profile": {
     "login": "Swaxim",
     "followers": 3,
-    "public_repos": 2
+    "public_repos": 3
   },
   "repos": [
+    {
+      "name": "Personal-Website",
+      "description": "a website about myself",
+      "html_url": "https://github.com/Swaxim/Personal-Website",
+      "homepage": null,
+      "language": "JavaScript",
+      "stargazers_count": 0,
+      "forks_count": 0,
+      "fork": false,
+      "archived": false,
+      "updated_at": "2026-12-21T14:27:23Z",
+      "pushed_at": "2026-12-21T14:23:38Z",
+      "topics": []
+    },
     {
       "name": "Notes",
       "description": "Notes",
