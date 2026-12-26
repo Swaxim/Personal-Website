@@ -1,22 +1,28 @@
+import { createAtmosphereController } from "./atmosphere.js";
 import { createCRTPass } from "./crt-shader.js";
 import {
-  buildAlpineMountainRange,
-  buildCliffCluster,
-  buildDetailedBoat,
+  buildDolomitesRange,
+  buildFrozenLakeIce,
+  buildInstancedForest,
+  buildLakeBasinTerrain,
+  buildLakeIslands,
+  buildMedievalPathsAndLanterns,
+  buildShorelineEnvironment,
+  MOUNTAIN_PEAK_HEIGHT
+} from "./terrain.js";
+import {
   buildDetailedCabin,
-  buildDetailedPineTree,
   buildGeometricClouds,
-  buildMooringPost,
-  buildShorelineDetails,
+  buildWatertightBoat,
+  buildWoodenJetty,
   clamp01,
-  getBaseTerrainHeight,
   lerp,
   mulberry32,
   smoothstep
 } from "./world-assets.js";
 
 /**
- * Soft circular radial texture for drifting snow, chimney smoke & boat spray mist.
+ * Soft circular radial texture for drifting snow, chimney smoke & oar splash mist.
  */
 function createSoftDiscTexture(THREE, innerAlpha = 0.95) {
   const size = 64;
@@ -26,7 +32,7 @@ function createSoftDiscTexture(THREE, innerAlpha = 0.95) {
   const ctx = c.getContext("2d");
   const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
   g.addColorStop(0.0, `rgba(255, 255, 255, ${innerAlpha})`);
-  g.addColorStop(0.38, `rgba(244, 251, 255, ${innerAlpha * 0.58})`);
+  g.addColorStop(0.38, `rgba(246, 251, 255, ${innerAlpha * 0.56})`);
   g.addColorStop(1.0, "rgba(240, 249, 255, 0)");
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, size, size);
@@ -36,78 +42,19 @@ function createSoftDiscTexture(THREE, innerAlpha = 0.95) {
 }
 
 /**
- * Sweeping snowy shore/bank terrain mesh curving accurately around the lake channel.
+ * Vibrant twilight-dusk -> golden sunrise sky dome with rich smooth multi-band fades
+ * and sweeping crepuscular sunbeams behind the Dolomites.
  */
-function buildSnowTerrain(THREE) {
-  const segX = 56;
-  const segZ = 52;
-  const width = 190;
-  const depth = 180;
-  const geo = new THREE.PlaneGeometry(width, depth, segX, segZ);
-  geo.rotateX(-Math.PI / 2);
-
-  const pos = geo.attributes.position;
-  const rng = mulberry32(42);
-
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const z = pos.getZ(i) - 36;
-    pos.setZ(i, z);
-
-    let y = getBaseTerrainHeight(x, z);
-    y += (rng() - 0.5) * (y > 0.2 ? 0.3 : 0.08);
-    pos.setY(i, y);
-  }
-
-  const flatGeo = geo.toNonIndexed();
-  geo.dispose();
-  flatGeo.computeVertexNormals();
-
-  const fPos = flatGeo.attributes.position;
-  const fNorm = flatGeo.attributes.normal;
-  const colors = new Float32Array(fPos.count * 3);
-  const cWaterBed = new THREE.Color("#447d8c");
-  const cSnowCool = new THREE.Color("#b4d7e2");
-  const cSnowMid = new THREE.Color("#dceef4");
-  const cSnowSun = new THREE.Color("#f6f2e8");
-  const sunDir = new THREE.Vector3(0.8, 0.52, 0.2).normalize();
-
-  for (let i = 0; i < fPos.count; i += 3) {
-    const avgY = (fPos.getY(i) + fPos.getY(i + 1) + fPos.getY(i + 2)) / 3;
-    const n = new THREE.Vector3(fNorm.getX(i), fNorm.getY(i), fNorm.getZ(i)).normalize();
-    const lit = smoothstep(-0.1, 0.85, n.dot(sunDir));
-    let col = new THREE.Color().copy(cSnowCool).lerp(cSnowMid, smoothstep(-0.1, 4.5, avgY));
-    col.lerp(cSnowSun, lit * 0.56 * smoothstep(0.0, 2.2, avgY));
-    if (avgY < 0.0) {
-      col.lerp(cWaterBed, smoothstep(0.0, -1.0, avgY) * 0.85);
-    }
-    for (let k = 0; k < 3; k++) {
-      colors[(i + k) * 3] = col.r;
-      colors[(i + k) * 3 + 1] = col.g;
-      colors[(i + k) * 3 + 2] = col.b;
-    }
-  }
-
-  flatGeo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
-
-  return new THREE.Mesh(
-    flatGeo,
-    new THREE.MeshStandardMaterial({
-      vertexColors: true,
-      roughness: 0.94,
-      metalness: 0.0,
-      flatShading: true
-    })
-  );
-}
-
-/**
- * Custom GLSL bright sky dome with painted angular crepuscular sunrise rays.
- */
-function buildSkyDome(THREE) {
+function buildSkyDome(THREE, sharedUniforms) {
   const uniforms = {
-    uSunRise: { value: 0.0 },
-    uTime: { value: 0.0 }
+    uSkyZenith: sharedUniforms.uSkyZenith,
+    uSkyMid: sharedUniforms.uSkyMid,
+    uSkyHorizon: sharedUniforms.uSkyHorizon,
+    uSunColor: sharedUniforms.uSunColor,
+    uAlpenglow: sharedUniforms.uAlpenglow,
+    uSunDir: sharedUniforms.uSunDir,
+    uSunProgress: sharedUniforms.uSunProgress,
+    uTime: sharedUniforms.uTime
   };
 
   const vertexShader = /* glsl */ `
@@ -120,40 +67,46 @@ function buildSkyDome(THREE) {
   `;
 
   const fragmentShader = /* glsl */ `
-    uniform float uSunRise;
+    uniform vec3 uSkyZenith;
+    uniform vec3 uSkyMid;
+    uniform vec3 uSkyHorizon;
+    uniform vec3 uSunColor;
+    uniform vec3 uAlpenglow;
+    uniform vec3 uSunDir;
+    uniform float uSunProgress;
     uniform float uTime;
+
     varying vec3 vWorldDir;
 
     void main() {
       vec3 dir = normalize(vWorldDir);
-      float h = clamp(dir.y, -0.15, 1.0);
+      float h = clamp(dir.y, -0.18, 1.0);
 
-      vec3 zenithStart = vec3(0.65, 0.80, 0.86);
-      vec3 zenithEnd   = vec3(0.54, 0.76, 0.86);
-      vec3 midStart    = vec3(0.84, 0.90, 0.91);
-      vec3 midEnd      = vec3(0.82, 0.91, 0.95);
-      vec3 horStart    = vec3(0.95, 0.85, 0.73);
-      vec3 horEnd      = vec3(0.99, 0.89, 0.74);
+      // Vibrant violet-to-yellow dusk -> sunrise gradient sky!
+      // Lower band glows warm golden-yellow -> mid band transitions through soft rose-violet -> upper sky deepens to dusk violet-indigo
+      vec3 col = mix(uSkyHorizon, mix(uSkyHorizon, uSkyMid, 0.55), smoothstep(-0.02, 0.14, h));
+      col = mix(col, uSkyMid, smoothstep(0.11, 0.30, h));
+      col = mix(col, uSkyZenith, smoothstep(0.26, 0.72, h));
 
-      vec3 zenith = mix(zenithStart, zenithEnd, uSunRise);
-      vec3 mid    = mix(midStart, midEnd, uSunRise);
-      vec3 hor    = mix(horStart, horEnd, uSunRise);
+      // Vibrant warm golden-yellow horizon ribbon hugging the mountain silhouette
+      float belt = exp(-pow((h - 0.03) * 5.6, 2.0));
+      col += mix(uSunColor, uAlpenglow, 0.35) * belt * mix(0.28, 0.42, uSunProgress);
 
-      vec3 col = mix(hor, mid, smoothstep(-0.02, 0.28, h));
-      col = mix(col, zenith, smoothstep(0.24, 0.78, h));
+      // Radiant golden solar atmosphere halo locked onto live rising sun direction
+      vec3 sunDir = normalize(uSunDir);
+      float sunDot = max(dot(dir, sunDir), 0.0);
+      col += uAlpenglow * pow(sunDot, 3.0) * mix(0.24, 0.44, uSunProgress);
+      col += uSunColor * pow(sunDot, 12.0) * mix(0.32, 0.62, uSunProgress);
 
-      vec3 sunCenter = normalize(vec3(0.08, mix(0.11, 0.36, uSunRise), -1.0));
-      float sunDot = max(dot(dir, sunCenter), 0.0);
-      col += vec3(1.0, 0.90, 0.72) * pow(sunDot, 5.0) * mix(0.24, 0.42, uSunRise);
-      col += vec3(1.0, 0.95, 0.84) * pow(sunDot, 22.0) * mix(0.18, 0.50, uSunRise);
+      // Sweeping visible golden crepuscular sun-shine shafts fanning dramatically across the violet-gold sky!
+      float ang = atan(dir.y - sunDir.y, dir.x - sunDir.x);
+      float rayA = pow(sin(ang * 8.0 + uTime * 0.03) * 0.5 + 0.5, 3.2);
+      float rayB = pow(sin(ang * 14.0 - uTime * 0.02 + 1.4) * 0.5 + 0.5, 4.2);
+      float rayC = pow(sin(ang * 22.0 + uTime * 0.04 + 0.5) * 0.5 + 0.5, 6.0);
+      float rayFade = smoothstep(-0.02, 0.24, -dir.z) * smoothstep(0.88, 0.06, h) * pow(sunDot, 1.35);
+      col += mix(uAlpenglow, vec3(1.0, 0.94, 0.68), 0.72) * (rayA * 0.55 + rayB * 0.35 + rayC * 0.32) * rayFade * mix(0.24, 0.50, uSunProgress);
 
-      float ang = atan(dir.y - sunCenter.y * 0.65, dir.x - sunCenter.x);
-      float rays = sin(ang * 10.0 + sin(uTime * 0.05) * 0.08) * 0.5 + 0.5;
-      rays = smoothstep(0.42, 0.92, rays);
-      float rayMask = smoothstep(-0.02, 0.42, -dir.z) * (1.0 - smoothstep(0.35, 0.82, h));
-      col += vec3(0.98, 0.95, 0.88) * rays * rayMask * mix(0.07, 0.16, uSunRise);
-
-      gl_FragColor = vec4(pow(max(col, 0.0), vec3(2.2)), 1.0);
+      gl_FragColor = vec4(col, 1.0);
     }
   `;
 
@@ -164,51 +117,98 @@ function buildSkyDome(THREE) {
     side: THREE.BackSide,
     depthWrite: false
   });
-  return { mesh: new THREE.Mesh(new THREE.SphereGeometry(240, 32, 20), mat), uniforms };
+
+  return { mesh: new THREE.Mesh(new THREE.SphereGeometry(3200, 44, 24), mat), uniforms };
 }
 
 /**
- * Rising Sun disc, warm corona, and soft god-ray halo positioned behind the central peak shoulder.
+ * Radiant vibrant rising sun: blazing white-gold molten core, fiery coral-amber corona,
+ * and rotating luminous solar rays ascending dramatically from behind the central Dolomite saddle.
  */
-function buildRisingSun(THREE) {
+function buildRisingSun(THREE, sharedUniforms) {
   const group = new THREE.Group();
   const uniforms = {
-    uTime: { value: 0.0 },
-    uSunRise: { value: 0.0 }
+    uTime: sharedUniforms.uTime,
+    uSunProgress: sharedUniforms.uSunProgress,
+    uSunColor: sharedUniforms.uSunColor,
+    uAlpenglow: sharedUniforms.uAlpenglow,
+    uClipY: sharedUniforms.uClipY
   };
 
   const vertexShader = /* glsl */ `
     varying vec2 vUv;
+    varying vec3 vWorldPos;
     void main() {
       vUv = uv * 2.0 - 1.0;
-      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      vec4 wp = modelMatrix * vec4(position, 1.0);
+      vWorldPos = wp.xyz;
+      gl_Position = projectionMatrix * viewMatrix * wp;
     }
   `;
 
   const fragmentShader = /* glsl */ `
     uniform float uTime;
-    uniform float uSunRise;
+    uniform float uSunProgress;
+    uniform vec3 uSunColor;
+    uniform vec3 uAlpenglow;
+    uniform float uClipY;
     varying vec2 vUv;
+    varying vec3 vWorldPos;
 
     void main() {
+      if (vWorldPos.y < uClipY) discard;
       float d = length(vUv);
-      float core = 1.0 - smoothstep(0.115, 0.145, d);
-      float innerHalo = exp(-d * 4.5) * 0.72;
-      float outerHalo = exp(-d * 2.2) * 0.34;
+
+      // 1) Razor-sharp luminous white-gold solar disc standing out boldly against the golden sky
+      float core = 1.0 - smoothstep(0.088, 0.095, d);
+      // 2) Crisp fiery amber-coral outline rim hugging the disc edge so the circle silhouette POPS!
+      float rimOutline = exp(-pow((d - 0.098) * 52.0, 2.0));
+      float innerEdgeContrast = exp(-pow((d - 0.108) * 38.0, 2.0)) * 0.45;
+      // 3) Atmospheric 22-deg luminous halo ring + pulsing concentric solar shine ring!
+      float haloRing = exp(-pow((d - 0.195) * 28.0, 2.0)) * (0.52 + 0.10 * sin(uTime * 1.4));
+      float outerRing = exp(-pow((d - 0.310) * 18.0, 2.0)) * 0.25;
+
+      // 4) Soft inner & outer coronas + long dramatic shimmering golden sun-shine shafts & starburst needles!
+      float innerCorona = exp(-d * 4.4) * mix(0.62, 1.05, uSunProgress);
+      float outerCorona = exp(-d * 1.90) * mix(0.32, 0.58, uSunProgress);
 
       float ang = atan(vUv.y, vUv.x);
-      float rayPattern = 0.5 + 0.5 * sin(ang * 12.0 + uTime * 0.09);
-      float rays = pow(rayPattern, 3.0) * smoothstep(0.95, 0.15, d) * smoothstep(0.06, 0.22, d);
+      float shineBroad  = pow(0.5 + 0.5 * cos(ang * 8.0 + uTime * 0.08), 5.0);
+      float shineNeedle = pow(0.5 + 0.5 * cos(ang * 16.0 - uTime * 0.06 + 0.8), 10.0);
+      float shineFine   = pow(0.5 + 0.5 * sin(ang * 24.0 + uTime * 0.05 + 1.5), 14.0);
+      float rayEnvelope = smoothstep(0.98, 0.14, d) * smoothstep(0.07, 0.14, d);
+      float sunShines = (shineBroad * 0.72 + shineNeedle * 0.85 + shineFine * 0.55) * rayEnvelope * mix(0.65, 1.25, uSunProgress);
 
-      vec3 colCore = vec3(1.0, 0.98, 0.92);
-      vec3 colHalo = vec3(1.0, 0.85, 0.62);
+      // Crisp 4-way & subtle diagonal diamond star-shine optical flares radiating far from the sun!
+      float flareH = exp(-abs(vUv.y) * 42.0) * exp(-abs(vUv.x) * 1.85) * smoothstep(0.06, 0.11, d);
+      float flareV = exp(-abs(vUv.x) * 46.0) * exp(-abs(vUv.y) * 2.40) * smoothstep(0.06, 0.11, d);
+      vec2 diagUv = vec2(vUv.x + vUv.y, vUv.x - vUv.y) * 0.7071;
+      float flareD = (exp(-abs(diagUv.y) * 48.0) * exp(-abs(diagUv.x) * 3.1)
+                    + exp(-abs(diagUv.x) * 48.0) * exp(-abs(diagUv.y) * 3.1)) * smoothstep(0.07, 0.13, d) * 0.58;
+      float starFlare = (flareH * 1.05 + flareV * 0.72 + flareD) * mix(0.55, 1.05, uSunProgress);
 
-      vec3 col = colHalo * (innerHalo + outerHalo + rays * 0.26) + colCore * core * 1.15;
-      float alpha = clamp((core + innerHalo * 0.82 + outerHalo * 0.45 + rays * 0.22) * smoothstep(0.0, 0.22, 0.16 + uSunRise), 0.0, 1.0);
-      alpha *= smoothstep(1.0, 0.72, d);
+      vec3 colCore = vec3(2.35, 2.20, 1.66);
+      vec3 colOutline = vec3(1.58, 0.58, 0.22);
+      vec3 colContrast = vec3(0.72, 0.26, 0.28);
+      vec3 colShine = vec3(1.55, 1.38, 0.86);
+      vec3 colRing = mix(uSunColor, vec3(1.0, 0.95, 0.74), 0.60) * 1.42;
+      vec3 colHalo = mix(uAlpenglow * 1.15, uSunColor * 1.20, 0.58);
 
-      vec3 linearCol = pow(max(col, 0.0), vec3(2.2)) * (1.0 + core * 0.65);
-      gl_FragColor = vec4(linearCol, alpha);
+      vec3 col = colHalo * (innerCorona + outerCorona)
+               + colShine * sunShines
+               + colRing * (haloRing + outerRing + starFlare)
+               + colOutline * rimOutline * 1.28;
+      col = mix(col, colContrast, innerEdgeContrast * (1.0 - core));
+      col = mix(col, colCore, core);
+
+      float alpha = clamp(
+        core + rimOutline * 0.96 + innerEdgeContrast * 0.68 + haloRing * 0.68 + outerRing * 0.36
+        + starFlare * 0.85 + sunShines * 0.72 + innerCorona * 0.78 + outerCorona * 0.42,
+        0.0, 1.0
+      );
+      alpha *= smoothstep(1.0, 0.62, d);
+
+      gl_FragColor = vec4(col, alpha);
     }
   `;
 
@@ -220,27 +220,39 @@ function buildRisingSun(THREE) {
     depthWrite: false
   });
 
-  group.add(new THREE.Mesh(new THREE.PlaneGeometry(90, 90), mat));
-  group.position.set(11.5, 22.0, -138.0);
+  // Expansive radiant sunrise billboard (1560x1560) so long golden sun-shines & god-rays stretch grandly across the sky!
+  group.add(new THREE.Mesh(new THREE.PlaneGeometry(1560, 1560), mat));
+  group.position.set(168.0, 205.0, -1520.0);
   return { group, uniforms };
 }
 
 /**
- * Upgraded alpine lake combining:
- * - Real-time mirrored planar reflection texture (mountains, cabin, pines, rising sun!)
- * - Subtle vertex-displaced calm lake swells
- * - Crisp animated horizontal white reflection streaks from the reference image
- * - Multi-layered V-shaped wake foam ripples behind the moving rowboat
- * - Soft golden sunlight sparkle ribbon
+ * Expansive real-time reflective alpine lake:
+ * - Perspective-correct planar mirror reflection of sky, Dolomites, clouds, pine forests, cabin & dock lantern
+ * - Gentle 3D vertex wave swells
+ * - Sky-harmonized glacial water depth color (twilight indigo-teal -> luminous turquoise-azure)
+ * - Crisp animated horizontal reflection streaks + shimmering golden sun corridor
+ * - Multi-layered V-wake ripples behind moving boat + live concentric splash rings where oars plunge in!
  */
-function buildReflectiveLake(THREE, reflTexture) {
+function buildReflectiveLake(THREE, reflTexture, sharedUniforms, { mobile = false } = {}) {
   const uniforms = {
-    uTime: { value: 0.0 },
+    uTime: sharedUniforms.uTime,
+    uSunProgress: sharedUniforms.uSunProgress,
+    uSunDir: sharedUniforms.uSunDir,
+    uSunColor: sharedUniforms.uSunColor,
+    uAlpenglow: sharedUniforms.uAlpenglow,
+    uSkyHorizon: sharedUniforms.uSkyHorizon,
+    uAmbientCool: sharedUniforms.uAmbientCool,
+    uFogColor: sharedUniforms.uFogColor,
+    uFogDensity: sharedUniforms.uFogDensity,
     uReflTex: { value: reflTexture },
     uReflMatrix: { value: new THREE.Matrix4() },
-    uBoatPos: { value: new THREE.Vector2(2.35, 20.0) },
+    uBoatPos: { value: new THREE.Vector2(2.65, 46.2) },
+    uBoatDir: { value: new THREE.Vector2(0.0, -1.0) },
     uWakeIntensity: { value: 0.0 },
-    uSunRise: { value: 0.0 }
+    uLeftOarPos: { value: new THREE.Vector2(0.0, 46.2) },
+    uRightOarPos: { value: new THREE.Vector2(5.0, 46.2) },
+    uOarSplash: { value: 0.0 }
   };
 
   const vertexShader = /* glsl */ `
@@ -252,9 +264,12 @@ function buildReflectiveLake(THREE, reflTexture) {
 
     void main() {
       vec4 wp = modelMatrix * vec4(position, 1.0);
-      // Gentle calm surface wave swells
-      float swell = sin(wp.x * 0.28 + uTime * 0.9) * cos(wp.z * 0.22 - uTime * 0.75) * 0.045
-                  + sin(wp.z * 0.62 + uTime * 1.25) * 0.02;
+      // 4 non-aligned crossing alpine wind-wave swells for natural surface undulation
+      float w1 = sin(dot(wp.xz, vec2( 0.14,  0.11)) + uTime * 1.10) * 0.055;
+      float w2 = sin(dot(wp.xz, vec2(-0.09,  0.22)) - uTime * 0.92) * 0.042;
+      float w3 = sin(dot(wp.xz, vec2( 0.28, -0.16)) + uTime * 1.45) * 0.024;
+      float w4 = sin(dot(wp.xz, vec2(-0.24, -0.31)) - uTime * 1.72) * 0.016;
+      float swell = w1 + w2 + w3 + w4;
       wp.y += swell;
       vSwell = swell;
       vWorldPos = wp.xyz;
@@ -265,83 +280,147 @@ function buildReflectiveLake(THREE, reflTexture) {
 
   const fragmentShader = /* glsl */ `
     uniform float uTime;
+    uniform float uSunProgress;
+    uniform vec3 uSunDir;
+    uniform vec3 uSunColor;
+    uniform vec3 uAlpenglow;
+    uniform vec3 uSkyHorizon;
+    uniform vec3 uAmbientCool;
+    uniform vec3 uFogColor;
+    uniform float uFogDensity;
     uniform sampler2D uReflTex;
     uniform vec2 uBoatPos;
+    uniform vec2 uBoatDir;
     uniform float uWakeIntensity;
-    uniform float uSunRise;
+    uniform vec2 uLeftOarPos;
+    uniform vec2 uRightOarPos;
+    uniform float uOarSplash;
+
     varying vec3 vWorldPos;
     varying vec4 vReflPos;
     varying float vSwell;
 
-    float hash(vec2 p) {
-      return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+    // Realistic 5-octave multi-directional Gerstner-inspired wind-ripple normal gradient
+    vec3 evalWaterNormal(vec2 p, float t, float distAtten) {
+      vec2 grad = vec2(0.0);
+
+      // Octave 1: Primary cross-lake wind swell
+      vec2 d1 = vec2( 0.84,  0.54);
+      float ph1 = dot(p, d1) * 0.42 + t * 1.15 + sin(p.y * 0.08) * 0.6;
+      grad += d1 * cos(ph1) * 0.036;
+
+      // Octave 2: Oblique crossing swell
+      vec2 d2 = vec2(-0.62,  0.78);
+      float ph2 = dot(p, d2) * 0.74 - t * 1.48 + cos(p.x * 0.09) * 0.5;
+      grad += d2 * cos(ph2) * 0.032;
+
+      // Octave 3: Mid-frequency chopping breeze ripples
+      vec2 d3 = vec2( 0.36, -0.93);
+      float ph3 = dot(p, d3) * 1.38 + t * 2.05;
+      grad += d3 * cos(ph3) * 0.026;
+
+      // Octave 4 & 5: Fine capillary ripples (smoothly attenuated with distance to stay silky & alias-free!)
+      vec2 d4 = vec2(-0.91, -0.41);
+      float ph4 = dot(p, d4) * 2.55 - t * 2.75;
+      grad += d4 * cos(ph4) * 0.020 * distAtten;
+
+      vec2 d5 = vec2( 0.52,  0.85);
+      float ph5 = dot(p, d5) * 4.35 + t * 3.40;
+      grad += d5 * cos(ph5) * 0.015 * distAtten;
+
+      // Natural slow moving wind-gust patch variation across the lake surface
+      float gust = 0.68 + 0.32 * sin(p.x * 0.035 + t * 0.25) * cos(p.y * 0.032 - t * 0.22);
+      grad *= gust;
+
+      return normalize(vec3(-grad.x, 1.0, -grad.y));
     }
 
     void main() {
       vec2 p = vWorldPos.xz;
-      float zNorm = clamp((p.y + 85.0) / 120.0, 0.0, 1.0);
+      float camDist = length(cameraPosition - vWorldPos);
+      vec3 V = normalize(cameraPosition - vWorldPos);
+      float detailFade = smoothstep(320.0, 25.0, camDist);
 
-      // Base glacial-teal water tint (linear space)
-      vec3 nearTint = pow(vec3(0.32, 0.59, 0.65), vec3(2.2));
-      vec3 midTint  = pow(vec3(0.47, 0.74, 0.77), vec3(2.2));
-      vec3 farTint  = pow(vec3(0.72, 0.87, 0.86), vec3(2.2));
-      vec3 waterTint = mix(farTint, midTint, smoothstep(0.0, 0.58, zNorm));
-      waterTint = mix(waterTint, nearTint, smoothstep(0.62, 1.0, zNorm));
+      // Physically-inspired multi-octave wave normal & Schlick Fresnel
+      vec3 waveN = evalWaterNormal(p, uTime, detailFade);
+      float ndv = max(dot(waveN, V), 0.001);
+      float fresnel = 0.08 + 0.92 * pow(1.0 - ndv, 4.0);
 
-      // Perspective-correct real-time planar mirror reflection of mountains, cabin, pines & sun
+      // Deep alpine glacial water body harmonized with twilight violet-dusk -> golden sunrise!
+      vec3 deepDusk = vec3(0.06, 0.11, 0.22);
+      vec3 deepDawn = vec3(0.07, 0.20, 0.32);
+      vec3 waterBase = mix(deepDusk, deepDawn, uSunProgress);
+      waterBase = mix(waterBase, uAmbientCool * 0.48, 0.36);
+
+      // Subtle translucent crest highlight where thin wave crests catch sky light
+      float crest = smoothstep(0.02, 0.11, vSwell);
+      waterBase += mix(uAmbientCool, uSkyHorizon, 0.35) * crest * 0.06;
+
+      // Perspective-attenuated planar mirror reflection distorted organically by real wave slopes!
       vec2 reflUv = (vReflPos.xy / max(vReflPos.w, 0.0001)) * 0.5 + 0.5;
-      vec2 wobble = vec2(
-        sin(p.y * 1.15 + uTime * 1.55) * 0.0042,
-        cos(p.x * 0.72 - uTime * 1.1) * 0.0032
-      ) + vec2(vSwell * 0.03, vSwell * 0.015);
-      vec2 safeReflUv = clamp(reflUv + wobble, 0.003, 0.997);
-      vec3 reflCol = texture2D(uReflTex, safeReflUv).rgb;
+      float distortAmp = mix(0.014, 0.042, detailFade);
+      vec2 waveDistort = vec2(waveN.x * distortAmp * 1.45, waveN.z * distortAmp * 0.95);
+      vec3 reflCol = texture2D(uReflTex, clamp(reflUv + waveDistort, 0.003, 0.997)).rgb;
 
-      // Blend real reflection with glacial-teal lake depth
-      float reflStrength = mix(0.58, 0.42, smoothstep(0.15, 0.92, zNorm));
-      vec3 col = mix(waterTint, reflCol, reflStrength);
+      float reflMix = clamp(0.32 + fresnel * 0.60, 0.32, 0.90);
+      vec3 col = mix(waterBase, reflCol, reflMix);
 
-      // Warm golden sunlit reflection corridor down the valley center
-      float centerGlow = exp(-pow(p.x - 1.5, 2.0) / mix(115.0, 210.0, uSunRise));
-      col = mix(col, pow(vec3(0.99, 0.90, 0.72), vec3(2.2)), centerGlow * mix(0.14, 0.36, uSunRise));
-
-      // Crisp animated horizontal white reflection streaks (signature look from uploaded image)
-      float rowId = floor(p.y * 1.05);
-      float rowRand = hash(vec2(rowId, 7.1));
-      float rowSpeed = (rowRand - 0.5) * 1.45;
-      float lineY = abs(fract(p.y * 1.05) - 0.5);
-      float band = smoothstep(0.105, 0.025, lineY);
-      float segMask = smoothstep(0.28, 0.76, sin((p.x + rowSpeed * uTime + rowRand * 24.0) * (0.28 + rowRand * 0.34)));
-      float centerFade = smoothstep(34.0, 2.5, abs(p.x));
-      float lineAlpha = band * segMask * centerFade * (0.30 + rowRand * 0.36);
-      col = mix(col, pow(vec3(0.97, 0.99, 1.0), vec3(2.2)), lineAlpha * 0.72);
-
-      // Fine sparkling caustic glints down the sunlit water ribbon
-      float glintRow = smoothstep(0.15, 0.035, abs(fract(p.y * 1.55 - uTime * 0.22) - 0.5));
-      float glintX = smoothstep(0.66, 0.96, sin(p.x * 1.2 + uTime * 0.75 + rowRand * 10.0));
-      col += pow(vec3(1.0, 0.94, 0.80), vec3(2.2)) * glintRow * glintX * centerGlow * (0.16 + uSunRise * 0.38);
+      // Realistic dual-lobe sparkling sunlit water reflection corridor (broad sheen + crisp dancing wave glints!)
+      vec3 L = normalize(uSunDir);
+      vec3 R = reflect(-V, waveN);
+      float rdl = max(dot(R, L), 0.0);
+      float sunBroad = pow(rdl, 10.0);
+      float sunMid   = pow(rdl, 48.0);
+      float sunSparkle = pow(rdl, 180.0) * (0.65 + 0.35 * detailFade);
+      col += uAlpenglow * sunBroad * mix(0.22, 0.44, uSunProgress);
+      col += uSunColor * sunMid * mix(0.55, 1.35, uSunProgress);
+      col += vec3(1.0, 0.97, 0.85) * sunSparkle * mix(0.85, 2.15, uSunProgress);
 
       // Multi-layered V-shaped wake foam ripples trailing behind the moving rowboat
+      vec2 fDir = normalize(uBoatDir);
+      vec2 rDir = vec2(-fDir.y, fDir.x);
       vec2 rel = p - uBoatPos;
-      if (rel.y > 0.2 && rel.y < 26.0 && uWakeIntensity > 0.01) {
-        float spreadOuter = rel.y * 0.38 + 0.58;
-        float spreadInner = rel.y * 0.21 + 0.32;
-        float distOut = abs(abs(rel.x) - spreadOuter);
-        float distIn = abs(abs(rel.x) - spreadInner);
-        float ripOut = cos(distOut * 5.8 - uTime * 4.6) * 0.5 + 0.5;
-        float ripIn = cos(distIn * 6.5 - uTime * 5.2) * 0.5 + 0.5;
+      float behind = -dot(rel, fDir);
+      float across = abs(dot(rel, rDir));
 
-        float wakeOut = smoothstep(1.35, 0.1, distOut) * smoothstep(26.0, 1.1, rel.y) * smoothstep(0.2, 1.6, rel.y);
-        float wakeIn = smoothstep(0.95, 0.08, distIn) * smoothstep(18.0, 1.0, rel.y) * smoothstep(0.2, 1.2, rel.y);
-        float wakeAlpha = (wakeOut * (0.45 + 0.55 * ripOut) + wakeIn * (0.35 + 0.65 * ripIn) * 0.7) * uWakeIntensity * 0.52;
-        col = mix(col, pow(vec3(0.98, 0.995, 1.0), vec3(2.2)), clamp(wakeAlpha, 0.0, 0.85));
+      if (behind > 0.3 && behind < 36.0 && uWakeIntensity > 0.01) {
+        float spreadOut = behind * 0.36 + 0.65;
+        float spreadIn  = behind * 0.19 + 0.34;
+        float dOut = abs(across - spreadOut);
+        float dIn  = abs(across - spreadIn);
+        float ripOut = cos(dOut * 5.2 - uTime * 4.8) * 0.5 + 0.5;
+        float ripIn  = cos(dIn * 6.0 - uTime * 5.4) * 0.5 + 0.5;
+        float wakeOut = smoothstep(1.5, 0.12, dOut) * smoothstep(36.0, 1.4, behind) * smoothstep(0.3, 2.0, behind);
+        float wakeIn  = smoothstep(1.0, 0.10, dIn)  * smoothstep(22.0, 1.2, behind) * smoothstep(0.3, 1.5, behind);
+        float wakeAlpha = (wakeOut * (0.45 + 0.55 * ripOut) + wakeIn * (0.35 + 0.65 * ripIn) * 0.72) * uWakeIntensity * 0.48;
+        vec3 foamCol = mix(vec3(0.84, 0.90, 0.96), uSkyHorizon * 1.12, 0.42);
+        col = mix(col, foamCol, clamp(wakeAlpha, 0.0, 0.76));
       }
 
-      gl_FragColor = vec4(col, 0.93);
+      // Live concentric circular splash ripples directly where both rowing oar blades dip into the water!
+      if (uOarSplash > 0.01) {
+        float dL = length(p - uLeftOarPos);
+        float dR = length(p - uRightOarPos);
+        float ringL = smoothstep(3.8, 0.2, dL) * (0.5 + 0.5 * cos(dL * 6.2 - uTime * 8.5)) * smoothstep(0.1, 0.5, dL);
+        float ringR = smoothstep(3.8, 0.2, dR) * (0.5 + 0.5 * cos(dR * 6.2 - uTime * 8.5)) * smoothstep(0.1, 0.5, dR);
+        float coreL = smoothstep(0.85, 0.1, dL) * 0.65;
+        float coreR = smoothstep(0.85, 0.1, dR) * 0.65;
+        float splashAlpha = clamp((ringL + ringR + coreL + coreR) * uOarSplash * 0.68, 0.0, 0.85);
+        vec3 splashCol = mix(vec3(0.9, 0.95, 1.0), uSunColor * 1.1, 0.35);
+        col = mix(col, splashCol, splashAlpha);
+      }
+
+      // Subtle cold-lake surface mist & horizon aerial perspective blend
+      float fogF = clamp(1.0 - exp(-pow(camDist * uFogDensity * 1.02, 1.40)), 0.0, 0.84);
+      vec3 lakeMistCol = mix(uFogColor, uSkyHorizon, 0.50);
+      col = mix(col, lakeMistCol, fogF);
+
+      gl_FragColor = vec4(col, 0.97);
     }
   `;
 
-  const geo = new THREE.PlaneGeometry(190, 175, 56, 56);
+  const lakeSegs = mobile ? 64 : 120;
+  const geo = new THREE.PlaneGeometry(760, 620, lakeSegs, lakeSegs);
   geo.rotateX(-Math.PI / 2);
   const mat = new THREE.ShaderMaterial({
     uniforms,
@@ -350,12 +429,166 @@ function buildReflectiveLake(THREE, reflTexture) {
     transparent: true
   });
   const mesh = new THREE.Mesh(geo, mat);
-  mesh.position.set(0, 0, -34);
+  mesh.position.set(0, 0, -205);
   return { mesh, uniforms };
 }
 
 /**
- * Minor multi-depth falling snow wrapping seamlessly around the camera.
+ * Visible yet delicate alpine lake fog / drifting low-lying surface mist:
+ * - Layered drifting horizontal FBM mist veils skimming low over the cold water surface
+ * - 24 tall-feathered volumetric mist billows hovering along the choke-point exit, flanking both islands,
+ *   and drifting across the frozen northern ice & foothills so real 3D lake fog reads clearly from water level!
+ */
+function buildLakeSurfaceMist(THREE, sharedUniforms, mistTex, { mobile = false } = {}) {
+  const group = new THREE.Group();
+
+  const mistMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: sharedUniforms.uTime,
+      uFogColor: sharedUniforms.uFogColor,
+      uSkyHorizon: sharedUniforms.uSkyHorizon,
+      uSunColor: sharedUniforms.uSunColor,
+      uSunProgress: sharedUniforms.uSunProgress,
+      uClipY: sharedUniforms.uClipY
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      void main() {
+        vUv = uv;
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform vec3 uFogColor;
+      uniform vec3 uSkyHorizon;
+      uniform vec3 uSunColor;
+      uniform float uSunProgress;
+      uniform float uClipY;
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+
+      float hash21(vec2 p) {
+        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+      }
+
+      float noise2(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
+          mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
+          u.y
+        );
+      }
+
+      void main() {
+        if (vWorldPos.y < uClipY) discard;
+
+        vec2 centered = (vUv - 0.5) * 2.0;
+        float edgeMask = smoothstep(1.0, 0.14, length(centered));
+
+        vec2 p = vWorldPos.xz * 0.020;
+        float n1 = noise2(p + vec2(uTime * 0.032, -uTime * 0.014));
+        float n2 = noise2(p * 2.15 + vec2(-uTime * 0.020, uTime * 0.024) + 4.3);
+        float wisp = smoothstep(0.24, 0.78, n1 * 0.62 + n2 * 0.38);
+
+        float camDist = length(cameraPosition - vWorldPos);
+        float nearFade = smoothstep(14.0, 52.0, camDist);
+        float farFade = smoothstep(580.0, 260.0, camDist);
+
+        vec3 mistCol = mix(uFogColor, mix(uSkyHorizon, uSunColor, 0.35), 0.48);
+        float alpha = edgeMask * wisp * nearFade * farFade * mix(0.32, 0.24, uSunProgress);
+        gl_FragColor = vec4(mistCol, alpha);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide
+  });
+
+  // 8 gentle layered horizontal mist blankets skimming low above the cold water
+  const sheets = [
+    { x:    0, y: 0.9, z:  -48, w: 120, d:  85 },
+    { x:  -12, y: 1.4, z: -105, w: 195, d: 125 },
+    { x:  -62, y: 2.1, z: -175, w: 245, d: 145 },
+    { x:   58, y: 1.9, z: -215, w: 265, d: 155 },
+    { x:  -34, y: 2.6, z: -295, w: 320, d: 175 },
+    { x:   18, y: 3.1, z: -365, w: 390, d: 185 },
+    { x: -135, y: 2.4, z: -265, w: 240, d: 165 },
+    { x:  145, y: 2.6, z: -325, w: 250, d: 165 }
+  ];
+  sheets.forEach((s, idx) => {
+    const g = new THREE.PlaneGeometry(s.w, s.d);
+    g.rotateX(-Math.PI / 2);
+    const m = new THREE.Mesh(g, mistMat);
+    m.position.set(s.x, s.y, s.z);
+    m.rotation.y = (idx - 3.5) * 0.18;
+    group.add(m);
+  });
+
+  // 24 volumetric soft mist billows with real vertical thickness (8-16 units tall) so lake fog reads unmistakably at y=6!
+  const puffs = [];
+  if (mistTex) {
+    const puffSpecs = [
+      // Choke-point exit & opening cove mist
+      [-10, 2.2,  -45, 34,  9, 0.16], [ 14, 2.4,  -68, 38, 10, 0.15],
+      [ -4, 2.6,  -95, 44, 11, 0.17], [-32, 2.8, -118, 46, 12, 0.18],
+      // Wrapping softly around Left Island & western lake bays
+      [-76, 3.0, -148, 52, 13, 0.19], [-24, 2.5, -158, 42, 10, 0.15],
+      [-92, 3.2, -198, 56, 14, 0.20], [-56, 2.8, -222, 48, 12, 0.17],
+      // Hugging the base & harbor bay of the 4x Cathedral Sanctuary Island
+      [ 16, 2.7, -212, 46, 11, 0.16], [ 92, 3.4, -224, 58, 14, 0.19],
+      [ 22, 2.9, -278, 50, 12, 0.17], [116, 3.6, -288, 62, 15, 0.20],
+      // Cold frozen northern lake & outer bays mist (keeping central sightline to the Y-shaped mountain-foot road crystal clear!)
+      [-118, 3.4, -298, 60, 14, 0.20], [-68, 3.0, -335, 54, 12, 0.17],
+      [ -42, 2.5, -354, 46, 10, 0.13], [ 38, 2.8, -360, 52, 12, 0.16],
+      [  86, 3.4, -368, 62, 14, 0.19], [-108, 3.6, -392, 66, 15, 0.20],
+      [-124, 3.5, -422, 68, 15, 0.19], [ 112, 3.6, -424, 68, 15, 0.19],
+      [  82, 3.6, -414, 62, 14, 0.18], [ 140, 3.8, -382, 66, 15, 0.20],
+      [-152, 3.6, -355, 64, 15, 0.20], [-158, 3.8, -404, 72, 15, 0.19]
+    ];
+    const activePuffs = mobile ? puffSpecs.filter((_, idx) => idx % 2 === 0) : puffSpecs;
+    activePuffs.forEach(([px, py, pz, sw, sh, baseOp], idx) => {
+      const mat = new THREE.SpriteMaterial({
+        map: mistTex,
+        color: "#e6d8e4",
+        transparent: true,
+        opacity: baseOp,
+        depthWrite: false
+      });
+      const sp = new THREE.Sprite(mat);
+      sp.position.set(px, py, pz);
+      sp.scale.set(sw, sh, 1);
+      group.add(sp);
+      puffs.push({ sprite: sp, baseX: px, baseY: py, baseOp, phase: idx * 0.87, speed: 0.25 + (idx % 5) * 0.08 });
+    });
+  }
+
+  const mistTintCol = new THREE.Color();
+  return {
+    group,
+    update(time, camPos, atmState) {
+      mistTintCol.copy(atmState.fogColor).lerp(atmState.horizon, 0.42);
+      for (let i = 0; i < puffs.length; i++) {
+        const pf = puffs[i];
+        pf.sprite.position.x = pf.baseX + Math.sin(time * 0.14 * pf.speed + pf.phase) * 9.5;
+        pf.sprite.position.y = pf.baseY + Math.cos(time * 0.18 * pf.speed + pf.phase) * 0.45;
+        const dist = pf.sprite.position.distanceTo(camPos);
+        const nearFade = smoothstep(14.0, 48.0, dist);
+        pf.sprite.material.color.copy(mistTintCol);
+        pf.sprite.material.opacity = pf.baseOp * nearFade * lerp(1.12, 0.85, atmState.progress);
+      }
+    }
+  };
+}
+
+/**
+ * Minor multi-depth falling snow tinted dynamically by the live twilight-dusk -> sunrise sky.
  */
 function buildFallingSnow(THREE, snowTex, count) {
   const rng = mulberry32(999);
@@ -364,15 +597,15 @@ function buildFallingSnow(THREE, snowTex, count) {
   const phases = new Float32Array(count);
   const swayAmps = new Float32Array(count);
 
-  const boxW = 46;
-  const boxH = 26;
-  const boxD = 42;
+  const boxW = 54;
+  const boxH = 28;
+  const boxD = 48;
 
   for (let i = 0; i < count; i++) {
     positions[i * 3] = (rng() - 0.5) * boxW;
     positions[i * 3 + 1] = rng() * boxH;
     positions[i * 3 + 2] = (rng() - 0.5) * boxD;
-    speeds[i] = 0.45 + rng() * 0.68;
+    speeds[i] = 0.45 + rng() * 0.65;
     phases[i] = rng() * Math.PI * 2;
     swayAmps[i] = 0.25 + rng() * 0.55;
   }
@@ -382,10 +615,10 @@ function buildFallingSnow(THREE, snowTex, count) {
 
   const mat = new THREE.PointsMaterial({
     map: snowTex,
-    color: new THREE.Color("#f7fcfe"),
-    size: 0.28,
+    color: new THREE.Color("#f2edf8"),
+    size: 0.27,
     transparent: true,
-    opacity: 0.64,
+    opacity: 0.58,
     depthWrite: false,
     sizeAttenuation: true
   });
@@ -395,12 +628,9 @@ function buildFallingSnow(THREE, snowTex, count) {
 
   return {
     points,
-    update(dt, time, cameraPos, sunRise) {
-      mat.color.setRGB(
-        lerp(0.99, 0.96, sunRise),
-        lerp(0.97, 0.99, sunRise),
-        lerp(0.94, 1.0, sunRise)
-      );
+    update(dt, time, cameraPos, atmState) {
+      // Harmonize snowflake glint subtly with live sky dusk lavender -> sunrise gold
+      mat.color.copy(atmState.horizon).lerp(new THREE.Color("#ffffff"), 0.64);
 
       const arr = geo.attributes.position.array;
       for (let i = 0; i < count; i++) {
@@ -412,8 +642,8 @@ function buildFallingSnow(THREE, snowTex, count) {
         y -= speeds[i] * dt;
         x += Math.sin(time * 0.45 + phases[i]) * swayAmps[i] * dt;
 
-        if (y < cameraPos.y - 8) y += boxH;
-        if (y > cameraPos.y + boxH - 8) y -= boxH;
+        if (y < cameraPos.y - 9) y += boxH;
+        if (y > cameraPos.y + boxH - 9) y -= boxH;
         while (x < cameraPos.x - boxW * 0.5) x += boxW;
         while (x > cameraPos.x + boxW * 0.5) x -= boxW;
         while (z < cameraPos.z - boxD * 0.78) z += boxD;
@@ -429,14 +659,14 @@ function buildFallingSnow(THREE, snowTex, count) {
 }
 
 /**
- * Subtle water spray & oar-splash mist particles trailing beside the moving rowboat.
+ * Localized water splash mist droplets bursting softly right where both oar blades plunge into the lake.
  */
-function buildBoatSpray(THREE, sprayTex, count = 28) {
+function buildOarSplashMist(THREE, mistTex, count = 24) {
   const sprites = [];
   for (let i = 0; i < count; i++) {
     const mat = new THREE.SpriteMaterial({
-      map: sprayTex,
-      color: "#f4fbfd",
+      map: mistTex,
+      color: "#f4f6fa",
       transparent: true,
       opacity: 0,
       depthWrite: false
@@ -446,65 +676,81 @@ function buildBoatSpray(THREE, sprayTex, count = 28) {
       sprite,
       offset: i / count,
       side: i % 2 === 0 ? -1 : 1,
-      spread: 0.35 + (i % 5) * 0.14
+      jitterX: ((i * 37) % 11 - 5) * 0.08,
+      jitterZ: ((i * 53) % 11 - 5) * 0.09
     });
   }
 
   return {
     sprites,
-    update(time, boatPos, wakeIntensity) {
+    update(time, leftOarWorld, rightOarWorld, splashIntensity, atmState) {
       for (let i = 0; i < sprites.length; i++) {
         const s = sprites[i];
-        const life = (time * 0.75 + s.offset) % 1.0;
+        const anchor = s.side < 0 ? leftOarWorld : rightOarWorld;
+        const life = (time * 1.25 + s.offset) % 1.0;
         s.sprite.position.set(
-          boatPos.x + s.side * (0.68 + life * s.spread * 2.2),
-          0.08 + Math.sin(life * Math.PI) * 0.26 * wakeIntensity,
-          boatPos.z + 0.4 + life * 2.6
+          anchor.x + s.jitterX * (1 + life * 2.2),
+          0.05 + Math.sin(life * Math.PI) * 0.42 * splashIntensity,
+          anchor.z + s.jitterZ * (1 + life * 2.2) + life * 0.85
         );
-        const scale = lerp(0.18, 0.72, life);
+        const scale = lerp(0.16, 0.78, life);
         s.sprite.scale.set(scale, scale, 1);
-        s.sprite.material.opacity = Math.sin(life * Math.PI) * 0.34 * wakeIntensity;
+        s.sprite.material.color.copy(atmState.horizon).lerp(new THREE.Color("#ffffff"), 0.65);
+        s.sprite.material.opacity = Math.sin(life * Math.PI) * 0.42 * splashIntensity;
       }
     }
   };
 }
 
 /**
- * Initialize and manage the upgraded 3D alpine CRT scene with real-time planar lake reflections.
+ * Initialize and manage the vast Dolomites / Alps CRT 3D scene.
  */
-export async function initAlpineScene(canvas, timeline, { onReady, onError } = {}) {
+export async function initAlpineScene(canvas, timeline, { onReady, onError, onAtmosphere } = {}) {
   try {
     const THREE = await import("three");
-    const isMobile = window.matchMedia("(max-width: 900px)").matches;
+    const isMobile = window.matchMedia("(max-width: 900px), (pointer: coarse)").matches;
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
     const renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: true,
+      antialias: !isMobile,
       alpha: false,
-      powerPreference: "high-performance"
+      powerPreference: isMobile ? "default" : "high-performance"
     });
-    const dpr = Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 2);
+    // Cap DPR cleanly on phones (1.25x vs 3x native) so WebGL stays buttery smooth & battery-friendly!
+    const dpr = Math.min(window.devicePixelRatio || 1, isMobile ? 1.25 : 2);
     renderer.setPixelRatio(dpr);
     renderer.setSize(window.innerWidth, window.innerHeight, false);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.04;
+    renderer.toneMappingExposure = 1.12;
 
     const scene = new THREE.Scene();
-    const fogColorStart = new THREE.Color("#d9eaee");
-    const fogColorEnd = new THREE.Color("#e9eef0");
-    scene.fog = new THREE.FogExp2(fogColorStart.getHex(), 0.0044);
 
-    const camera = new THREE.PerspectiveCamera(46, window.innerWidth / window.innerHeight, 0.2, 420);
+    // Unified twilight-dusk -> vibrant sunrise atmosphere controller
+    const atmosphere = createAtmosphereController(THREE);
+    const { sharedUniforms } = atmosphere;
+    scene.fog = new THREE.FogExp2(atmosphere.state.fogColor.getHex(), atmosphere.state.fogDensity);
+
+    // Portrait-phone responsive FOV: widens smoothly up to 66deg on tall phone screens so hut, dock, boat & islands never crop!
+    const computeResponsiveFov = (w, h) => {
+      const aspect = w / Math.max(1, h);
+      return aspect < 1.0 ? lerp(66, 48, clamp01((aspect - 0.45) / 0.55)) : 48;
+    };
+
+    const camera = new THREE.PerspectiveCamera(
+      computeResponsiveFov(window.innerWidth, window.innerHeight),
+      window.innerWidth / window.innerHeight,
+      0.25,
+      4200
+    );
     const reflCamera = camera.clone();
     const waterClipPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0.08);
-    const reflScale = isMobile ? 0.4 : 0.55;
+    const reflScale = isMobile ? 0.28 : 0.54;
 
     const renderW = Math.floor(window.innerWidth * dpr);
     const renderH = Math.floor(window.innerHeight * dpr);
 
-    // Offscreen planar reflection target
     const reflectionTarget = new THREE.WebGLRenderTarget(
       Math.max(256, Math.floor(renderW * reflScale)),
       Math.max(180, Math.floor(renderH * reflScale)),
@@ -517,148 +763,178 @@ export async function initAlpineScene(canvas, timeline, { onReady, onError } = {
       }
     );
 
-    // Upgraded CRT shader with 4x MSAA anti-aliasing, smooth edges & crisp scanline stripes
     const isWebGL2 = renderer.capabilities.isWebGL2;
     const crtPass = createCRTPass(THREE, renderW, renderH, { mobile: isMobile, isWebGL2 });
 
-    // Light-themed morning illumination
-    const hemiLight = new THREE.HemisphereLight("#e5f4f8", "#6d8c93", 1.15);
+    // Dynamic lights synced 100% with the live sky palette every frame
+    const hemiLight = new THREE.HemisphereLight(atmosphere.state.mid, atmosphere.state.groundFill, 1.1);
     scene.add(hemiLight);
 
-    const sunLight = new THREE.DirectionalLight("#ffe8c2", 1.6);
-    sunLight.position.set(42, 34, 18);
+    const sunLight = new THREE.DirectionalLight(atmosphere.state.sunColor, 1.5);
+    sunLight.position.set(120, 80, -300);
     scene.add(sunLight);
 
-    const fillLight = new THREE.DirectionalLight("#b8dfea", 0.55);
-    fillLight.position.set(-40, 22, 30);
+    // Subtle grazing warm key light from right-east to sculpt cabin, jetty, boat & pine facets
+    const grazeLight = new THREE.DirectionalLight(atmosphere.state.alpenglow, 0.72);
+    grazeLight.position.set(180, 90, 40);
+    scene.add(grazeLight);
+
+    const fillLight = new THREE.DirectionalLight(atmosphere.state.ambientCool, 0.55);
+    fillLight.position.set(-140, 65, 110);
     scene.add(fillLight);
 
     const softDiscTex = createSoftDiscTexture(THREE, 0.92);
 
-    // Sky dome + Rising Sun behind central mountain shoulder + Geometric floating clouds
-    const sky = buildSkyDome(THREE);
+    // Sky dome + Vibrant rising sun + Sky-harmonized geometric clouds
+    const sky = buildSkyDome(THREE, sharedUniforms);
     scene.add(sky.mesh);
 
-    const risingSun = buildRisingSun(THREE);
+    const risingSun = buildRisingSun(THREE, sharedUniforms);
     scene.add(risingSun.group);
 
-    const clouds = buildGeometricClouds(THREE);
+    const clouds = buildGeometricClouds(THREE, sharedUniforms);
     scene.add(clouds.group);
 
-    // Sculpted snowy terrain + shoreline translucent ice & watertight boulders
-    scene.add(buildSnowTerrain(THREE));
-    const shoreline = buildShorelineDetails(THREE);
-    scene.add(shoreline);
+    // Vast lake basin terrain (8 spatial chunks + cullable headlands) + 2 islands + frozen ice + Dolomites
+    const basin = buildLakeBasinTerrain(THREE, sharedUniforms, { mobile: isMobile });
+    scene.add(basin.group);
+    const islands = buildLakeIslands(THREE, sharedUniforms);
+    scene.add(islands.group);
+    const frozenIce = buildFrozenLakeIce(THREE, sharedUniforms, { mobile: isMobile });
+    scene.add(frozenIce.group);
+    scene.add(buildDolomitesRange(THREE, sharedUniforms, { mobile: isMobile }));
 
-    // Real-time reflective lake surface
-    const lake = buildReflectiveLake(THREE, reflectionTarget.texture);
+    // Detailed shoreline bluffs, snow-draped cove boulders & translucent shallow ice shelves
+    scene.add(buildShorelineEnvironment(THREE));
+
+    // Medieval cobblestone trails, arrow signposts & glowing wrought-iron roadside hanging lamps (incl. Center Mountain foot!)
+    const medievalPaths = buildMedievalPathsAndLanterns(THREE, softDiscTex);
+    scene.add(medievalPaths.group);
+
+    // Dense GPU-instanced alpine pine forests (mobile-scaled snow-draped 4-variant winter trees)
+    scene.add(buildInstancedForest(THREE, { mobile: isMobile }));
+
+    // Expansive real-time reflective alpine lake + atmospheric drifting alpine lake fog & volumetric mist
+    const lake = buildReflectiveLake(THREE, reflectionTarget.texture, sharedUniforms, { mobile: isMobile });
     scene.add(lake.mesh);
 
-    // Continuous sculpted alpine mountain range matching Image 5 (high-contrast alternating sunlit/shadow ridges)
-    const mountains = buildAlpineMountainRange(THREE);
-    scene.add(mountains.group);
-    const mountainEdgeMats = mountains.edgeMats;
+    const lakeMist = buildLakeSurfaceMist(THREE, sharedUniforms, softDiscTex, { mobile: isMobile });
+    scene.add(lakeMist.group);
 
-    // Watertight dark rocky foreground & mid-lake cliffs
-    scene.add(buildCliffCluster(THREE, { side: -1, zBase: 16.5, seed: 11 }));
-    scene.add(buildCliffCluster(THREE, { side: 1, zBase: 15.8, seed: 29 }));
-    scene.add(buildCliffCluster(THREE, { side: -1, zBase: -20.5, seed: 53 }));
-    scene.add(buildCliffCluster(THREE, { side: 1, zBase: -25.0, seed: 71 }));
-
-    // Alternating low-poly pine trees matching Images 2 ("broad") and 3 ("spire")
-    const pineEdgeMat = new THREE.LineBasicMaterial({
-      color: new THREE.Color("#eadfbf"),
-      transparent: true,
-      opacity: 0.36
-    });
-    const pineSpots = [
-      // Hero pair beside the cabin (Image 2 style broad + Image 3 style spire!)
-      [-6.2, 20.8, 3.85, 0.86, "broad", 1],
-      [-4.85, 22.05, 3.15, 0.78, "spire", 2],
-      // Left mid/far snowbanks (alternating clusters)
-      [-13.8, -6.5, 3.55, 0.78, "broad", 3],
-      [-11.8, -9.8, 2.95, 0.72, "spire", 4],
-      [-15.9, -28.0, 4.15, 0.88, "broad", 5],
-      [-13.9, -31.8, 3.45, 0.80, "spire", 6],
-      [-17.5, -33.2, 3.65, 0.82, "broad", 7],
-      [-12.6, -49.5, 3.45, 0.78, "spire", 8],
-      [-14.6, -53.2, 3.05, 0.72, "broad", 9],
-      // Right mid/far snowbanks (alternating clusters)
-      [12.8, -11.5, 3.55, 0.80, "spire", 10],
-      [14.7, -14.8, 3.05, 0.74, "broad", 11],
-      [16.0, -27.2, 4.25, 0.88, "spire", 12],
-      [18.0, -30.5, 3.65, 0.82, "broad", 13],
-      [13.8, -32.2, 3.45, 0.78, "spire", 14],
-      [12.2, -50.8, 3.6, 0.80, "broad", 15],
-      [14.1, -54.0, 3.1, 0.74, "spire", 16]
-    ];
-    pineSpots.forEach(([x, z, h, r, variant, s]) => {
-      const y = Math.max(0.22, getBaseTerrainHeight(x, z) - 0.08);
-      const tree = buildDetailedPineTree(THREE, { height: h, radius: r, variant, seed: s, edgeMat: pineEdgeMat });
-      tree.position.set(x, y, z);
-      scene.add(tree);
-    });
-
-    // Detailed cabin on left-center snowy shore
+    // Closer Red Hut (Cabin) nestled warmly on the foreground snowy bank
     const cabin = buildDetailedCabin(THREE, softDiscTex);
-    cabin.group.position.set(-2.75, 0.24, 19.8);
-    cabin.group.rotation.y = 0.44;
+    cabin.group.position.set(-5.0, 0.58, 54.2);
+    cabin.group.rotation.y = 0.28;
     scene.add(cabin.group);
 
-    // Mooring post & rope cleanly positioned beside the moored rowboat
-    const mooringPost = buildMooringPost(THREE);
-    mooringPost.position.set(0.85, 0.08, 18.6);
-    scene.add(mooringPost);
+    // Weathered wooden jetty/pier solidly anchored into the snowy bank across its full width
+    const jetty = buildWoodenJetty(THREE);
+    jetty.group.position.set(-1.6, 0.0, 52.4);
+    scene.add(jetty.group);
 
+    // Green Rowboat moored cleanly right of center beside the jetty (exact blueprint positions!)
+    const boat = buildWatertightBoat(THREE);
+    boat.group.position.set(2.1, 0.05, 47.6);
+    boat.group.rotation.y = 0.18;
+    scene.add(boat.group);
+
+    // Slack mooring rope tying the jetty bollard to the rowboat bow eye (unties & fades on launch)
     const ropeMat = new THREE.LineBasicMaterial({
       color: new THREE.Color("#d4ba8b"),
       transparent: true,
-      opacity: 0.9
+      opacity: 0.92
     });
+    const bollardWorld = jetty.bollardLocalPos.clone().add(jetty.group.position);
     const ropeGeo = new THREE.BufferGeometry().setFromPoints([
-      new THREE.Vector3(0.85, 0.92, 18.6),
-      new THREE.Vector3(1.38, 0.62, 18.95),
-      new THREE.Vector3(1.82, 0.64, 19.25)
+      bollardWorld,
+      new THREE.Vector3(0.50, 0.62, 44.86),
+      new THREE.Vector3(1.68, 0.72, 45.32)
     ]);
     const mooringRope = new THREE.Line(ropeGeo, ropeMat);
     scene.add(mooringRope);
 
-    // Detailed hollow wooden rowboat positioned with generous clearance from cabin & stump
-    const boat = buildDetailedBoat(THREE);
-    boat.group.position.set(2.35, 0.06, 20.0);
-    boat.group.rotation.y = 0.42;
-    scene.add(boat.group);
+    // Localized oar-blade splash mist + gentle falling snow
+    const oarMist = buildOarSplashMist(THREE, softDiscTex, isMobile ? 16 : 26);
+    oarMist.sprites.forEach((s) => scene.add(s.sprite));
 
-    // Subtle trailing water spray particles behind moving boat
-    const spray = buildBoatSpray(THREE, softDiscTex, isMobile ? 16 : 28);
-    spray.sprites.forEach((s) => scene.add(s.sprite));
-
-    // Minor multi-depth falling snow
-    const snow = buildFallingSnow(THREE, softDiscTex, isMobile ? 190 : 340);
+    const snow = buildFallingSnow(THREE, softDiscTex, isMobile ? 180 : 320);
     scene.add(snow.points);
 
-    // Graceful boat spline path: parked beside cabin → middle of lake → approaching the mountain peak
+    // Earlier, natural sweeping Centripetal S-shaped Boat Path: begins drifting smoothly into each island's lane well ahead of time (never abrupt!), then glides past its side!
     const boatCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(2.35, 0.06, 20.0),
-      new THREE.Vector3(1.2, 0.06, 9.2),
-      new THREE.Vector3(-1.2, 0.06, -10.5),
-      new THREE.Vector3(1.1, 0.06, -29.0),
-      new THREE.Vector3(0.2, 0.06, -47.0),
-      new THREE.Vector3(0.0, 0.06, -54.0)
-    ]);
+      new THREE.Vector3(  2.1, 0.05,   47.6), // Moored beside opening wooden jetty
+      new THREE.Vector3(  0.6, 0.05,   -8.0), // Gliding cleanly out of narrowed opening cove
+      new THREE.Vector3( -6.5, 0.05,  -72.0), // Early gentle leftward drift right as cove widens
+      new THREE.Vector3(-19.5, 0.05, -104.0), // Earlier relaxed alignment ahead of Left Island (-44, -138)
+      new THREE.Vector3(-13.0, 0.05, -138.0), // Gliding naturally past Left Island's right side & already starting smooth drift right
+      new THREE.Vector3(  9.5, 0.05, -172.0), // Earlier relaxed alignment well ahead of 4x Bell Tower Island (+50, -244)
+      new THREE.Vector3( -4.8, 0.05, -214.0), // Passing gently along the left side right beside the Bell Tower harbor pier
+      new THREE.Vector3( -8.2, 0.05, -264.0), // Clearing western sanctuary cliffs cleanly
+      new THREE.Vector3( -8.0, 0.05, -326.0)  // Centered finale facing frozen ice, fishing camp & rocky Y-path
+    ], false, "centripetal");
 
+    // Matching earlier, effortless Centripetal S-shaped Camera Path: moves ahead of each island earlier & further back so it feels completely natural rather than forced!
     const camPosCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0.0, 5.1, 34.6),   // Opening vista matching uploaded image
-      new THREE.Vector3(-0.9, 4.4, 22.8),  // Pushing off past the cabin
-      new THREE.Vector3(0.6, 4.2, 3.6),    // Middle of the lake
-      new THREE.Vector3(-1.0, 4.5, -16.5), // Approaching mountain valley
-      new THREE.Vector3(0.2, 3.9, -35.8),  // Valley entrance
-      new THREE.Vector3(0.6, 3.2, -45.5)   // Foot of peak before lifting
-    ]);
+      new THREE.Vector3(  0.0, 5.8,   73.5),  // Opening shot right behind hut, paths, log pile, dock & boat
+      new THREE.Vector3(  1.0, 6.0,    8.0),  // Low intimate glide through narrowed opening inlet
+      new THREE.Vector3( -4.0, 6.2,  -52.0),  // Early smooth drift left out of the choke point
+      new THREE.Vector3(-22.0, 6.3,  -84.0),  // Earlier natural approach in front of Left Island (54 units ahead)
+      new THREE.Vector3(-14.0, 6.3, -120.0),  // Smoothly slipping past Left Island's right side & drifting right early
+      new THREE.Vector3( 14.0, 6.2, -154.0),  // Earlier natural approach well in front of 4x Cathedral Bell Tower Island
+      new THREE.Vector3( -3.8, 6.2, -196.0),  // Gently gliding past the Bell Tower Island's left harbor pier side
+      new THREE.Vector3( -8.2, 6.1, -248.0),  // Smooth glide along western sanctuary cliffs
+      new THREE.Vector3( -8.0, 6.0, -304.0)   // Centered finale facing frozen ice, fishing camp, rocky Y-path & Center Mountain
+    ], false, "centripetal");
+
+    // Preallocated frustum-culling structures (zero per-frame GC allocations -> off-screen landmarks, lights & clouds are never rendered!)
+    const frustum = new THREE.Frustum();
+    const projScreenMatrix = new THREE.Matrix4();
+    const tmpSphere = new THREE.Sphere();
+    const cullTargets = [
+      { obj: cabin.group, x: -5.0, y: 3.0, z: 54.2, r: 16.0 },
+      { obj: jetty.group, x: -1.6, y: 1.5, z: 48.0, r: 12.0 },
+      { obj: basin.hutShoreLand, x: 0.0, y: 1.5, z: 53.0, r: 28.0 },
+      { obj: basin.leftHeadland, x: -16.5, y: 3.0, z: 19.0, r: 34.0 },
+      { obj: basin.rightHeadland, x: 17.5, y: 3.0, z: 20.0, r: 34.0 },
+      { obj: islands.island1, x: -44.0, y: 12.0, z: -138.0, r: 38.0 },
+      { obj: islands.island2, x: 50.0, y: 22.0, z: -244.0, r: 88.0 },
+      { obj: frozenIce.group, x: 0.0, y: 4.0, z: -345.0, r: 320.0 },
+      ...medievalPaths.cullZones.map((z) => ({
+        obj: z.obj,
+        x: z.center[0],
+        y: z.center[1],
+        z: z.center[2],
+        r: z.radius
+      }))
+    ];
+
+    const applyFrustumCulling = (activeCam) => {
+      activeCam.updateMatrixWorld();
+      projScreenMatrix.multiplyMatrices(activeCam.projectionMatrix, activeCam.matrixWorldInverse);
+      frustum.setFromProjectionMatrix(projScreenMatrix);
+
+      for (let i = 0; i < cullTargets.length; i++) {
+        const ct = cullTargets[i];
+        tmpSphere.center.set(ct.x, ct.y, ct.z);
+        tmpSphere.radius = ct.r;
+        ct.obj.visible = frustum.intersectsSphere(tmpSphere);
+      }
+      if (clouds.items) {
+        for (let i = 0; i < clouds.items.length; i++) {
+          const cl = clouds.items[i];
+          tmpSphere.center.set(cl.obj.position.x, cl.baseY, cl.baseZ);
+          tmpSphere.radius = cl.radius;
+          cl.obj.visible = frustum.intersectsSphere(tmpSphere);
+        }
+      }
+    };
 
     const lookBasePos = new THREE.Vector3();
     const boatPos = new THREE.Vector3();
     const boatAhead = new THREE.Vector3();
+    const boatDir2D = new THREE.Vector2(0, -1);
+    const leftBladeWorld = new THREE.Vector3();
+    const rightBladeWorld = new THREE.Vector3();
     const camTarget = new THREE.Vector3();
     const camPos = new THREE.Vector3();
     const reflMatrix = new THREE.Matrix4();
@@ -668,10 +944,15 @@ export async function initAlpineScene(canvas, timeline, { onReady, onError } = {
     let scrollProgress = 0;
     let prevTravelT = 0;
     let wakeIntensity = 0;
+    let oarPhase = 0;
+    let oarEnergy = 0;
+    let oarSplashSmooth = 0;
     let crtTargetEnabled = 1.0;
     let crtCurrentEnabled = 1.0;
     let rafId = null;
     let disposed = false;
+    let contextLost = false;
+    let frameIndex = 0;
     let lastTime = performance.now();
     let elapsed = 0;
 
@@ -684,26 +965,62 @@ export async function initAlpineScene(canvas, timeline, { onReady, onError } = {
     const handleResize = () => {
       const w = window.innerWidth;
       const h = window.innerHeight;
-      const nextDpr = Math.min(window.devicePixelRatio || 1, w <= 900 ? 1.5 : 2);
-      const nextScale = w <= 900 ? 0.4 : 0.55;
-      camera.aspect = w / h;
+      const mobileNow = window.matchMedia("(max-width: 900px), (pointer: coarse)").matches;
+      const nextDpr = Math.min(window.devicePixelRatio || 1, mobileNow ? 1.25 : 2);
+      const nextScale = mobileNow ? 0.28 : 0.54;
+      camera.fov = computeResponsiveFov(w, h);
+      camera.aspect = w / Math.max(1, h);
       camera.updateProjectionMatrix();
+      reflCamera.fov = camera.fov;
       reflCamera.aspect = camera.aspect;
       reflCamera.updateProjectionMatrix();
       renderer.setPixelRatio(nextDpr);
       renderer.setSize(w, h, false);
       crtPass.setSize(Math.floor(w * nextDpr), Math.floor(h * nextDpr));
       reflectionTarget.setSize(
-        Math.max(256, Math.floor(w * nextDpr * nextScale)),
-        Math.max(180, Math.floor(h * nextDpr * nextScale))
+        Math.max(192, Math.floor(w * nextDpr * nextScale)),
+        Math.max(144, Math.floor(h * nextDpr * nextScale))
       );
+    };
+
+    const handleContextLost = (e) => {
+      e.preventDefault();
+      contextLost = true;
+      onError?.(new Error("WebGL context lost"));
+    };
+
+    const handleVisibilityChange = () => {
+      if (!document.hidden) lastTime = performance.now();
     };
 
     window.addEventListener("pointermove", handlePointerMove, { passive: true });
     window.addEventListener("resize", handleResize);
+    canvas.addEventListener("webglcontextlost", handleContextLost, false);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
 
     const renderFrame = (dt) => {
       elapsed += dt;
+
+      // Update unified twilight-dusk -> vibrant sunrise atmosphere across EVERY shader & light
+      const atm = atmosphere.update(scrollProgress, elapsed);
+      onAtmosphere?.(atm);
+
+      scene.fog.color.copy(atm.fogColor);
+      scene.fog.density = atm.fogDensity;
+
+      hemiLight.color.copy(atm.mid).lerp(atm.zenith, 0.35);
+      hemiLight.groundColor.copy(atm.groundFill);
+      hemiLight.intensity = atm.hemiIntensity;
+
+      sunLight.color.copy(atm.sunColor);
+      sunLight.intensity = atm.sunIntensity;
+      sunLight.position.copy(atm.sunDir).multiplyScalar(520);
+
+      grazeLight.color.copy(atm.alpenglow);
+      grazeLight.intensity = lerp(0.58, 1.02, atm.progress);
+
+      fillLight.color.copy(atm.ambientCool);
+      fillLight.intensity = lerp(0.55, 0.72, atm.progress);
 
       crtCurrentEnabled = lerp(crtCurrentEnabled, crtTargetEnabled, Math.min(1, dt * 8));
       crtPass.uniforms.uEnabled.value = crtCurrentEnabled;
@@ -713,126 +1030,196 @@ export async function initAlpineScene(canvas, timeline, { onReady, onError } = {
       mouseSmooth.y = lerp(mouseSmooth.y, mouseTarget.y, Math.min(1, dt * 3.5));
 
       const travelT = smoothstep(timeline.movementStart, timeline.movementEnd, scrollProgress);
-      const finaleT = smoothstep(timeline.sunriseStart, timeline.sunriseEnd, scrollProgress);
+      // Camera stays low at water level for the entire journey — after clearly presenting the frozen ice & Y-shaped mountain-foot path,
+      // it tilts smoothly upward (lookUpT: 0.75 -> 1.00) to crown the finale with the towering peaks & 75%-revealed rising sun!
+      const lookUpT = smoothstep(0.75, 1.00, scrollProgress);
 
-      const travelDelta = Math.abs(travelT - prevTravelT) / Math.max(dt, 0.001);
+      // Scroll-distance-driven calm rowing stroke (fixed dt bug! Strictly capped <= ~0.4 serene strokes/sec even on rapid flings!)
+      const deltaTravel = travelT - prevTravelT;
+      const signedVel = deltaTravel / Math.max(dt, 0.001);
       prevTravelT = travelT;
-      const desiredWake = clamp01(travelDelta * 3.4 + (travelT > 0.01 && travelT < 0.99 ? 0.28 : 0.0));
-      wakeIntensity = lerp(wakeIntensity, desiredWake, Math.min(1, dt * 4.5));
+      const speedAbs = Math.abs(signedVel);
 
+      const isOnOpenWater = smoothstep(0.015, 0.075, travelT) * (1.0 - smoothstep(0.95, 1.0, travelT));
+      const targetEnergy = clamp01(speedAbs * 3.8) * isOnOpenWater;
+      oarEnergy = lerp(oarEnergy, targetEnergy, Math.min(1, dt * (targetEnergy > oarEnergy ? 5.5 : 2.4)));
+
+      if (Math.abs(deltaTravel) > 0.00004) {
+        // ~2.6 gentle full rowing strokes across the entire lake, speed-capped so oars NEVER swing wildly!
+        const rawStep = deltaTravel * 16.5;
+        const maxStep = dt * 2.5;
+        oarPhase += Math.max(-maxStep, Math.min(maxStep, rawStep));
+      } else if (oarEnergy > 0.02) {
+        // Coast smoothly to a natural poised recovery finish (cos ≈ 0, blade lifted gently above water)
+        const targetRestPhase = Math.round((oarPhase + Math.PI * 0.5) / (Math.PI * 2)) * (Math.PI * 2) - Math.PI * 0.5;
+        oarPhase = lerp(oarPhase, targetRestPhase, Math.min(1, dt * 2.8));
+      }
+
+      const desiredWake = clamp01(speedAbs * 4.5 + oarEnergy * 0.38 + (isOnOpenWater > 0.1 ? 0.14 : 0.0));
+      wakeIntensity = lerp(wakeIntensity, desiredWake, Math.min(1, dt * 4.2));
+
+      // Boat position & smooth natural heading along lake spline
       boatCurve.getPointAt(travelT, boatPos);
-      boatCurve.getPointAt(Math.min(1, travelT + 0.018), boatAhead);
+      boatCurve.getPointAt(Math.min(1, travelT + 0.014), boatAhead);
+      const dirX = boatAhead.x - boatPos.x;
+      const dirZ = boatAhead.z - boatPos.z;
+      const dirLen = Math.max(0.0001, Math.hypot(dirX, dirZ));
+      boatDir2D.set(dirX / dirLen, dirZ / dirLen);
 
+      // Gentle buoy bobbing + slight realistic forward surge/pitch during each rowing pull stroke
+      const pullForce = Math.max(0, Math.sin(oarPhase)) * oarEnergy;
       const bob = reducedMotion ? 0 : Math.sin(elapsed * 1.45) * 0.055;
-      const roll = reducedMotion ? 0 : Math.sin(elapsed * 1.05 + 0.6) * 0.03;
-      const pitch = reducedMotion ? 0 : Math.cos(elapsed * 1.2) * 0.018;
+      const roll = reducedMotion ? 0 : Math.sin(elapsed * 1.05 + 0.6) * 0.028;
+      const pitch = (reducedMotion ? 0 : Math.cos(elapsed * 1.2) * 0.016) + pullForce * 0.024;
 
       boat.group.position.set(boatPos.x, boatPos.y + bob, boatPos.z);
 
-      const travelHeading = Math.atan2(-(boatAhead.x - boatPos.x), -(boatAhead.z - boatPos.z));
-      boat.group.rotation.y = lerp(0.42, travelHeading, smoothstep(0.0, 0.14, travelT));
+      const travelHeading = Math.atan2(-dirX, -dirZ);
+      boat.group.rotation.y = lerp(0.18, travelHeading, smoothstep(0.0, 0.12, travelT));
       boat.group.rotation.z = roll;
       boat.group.rotation.x = pitch;
 
-      // Mooring rope smoothly fades away as the boat leaves the shore post
-      ropeMat.opacity = (1.0 - smoothstep(0.0, 0.045, travelT)) * 0.9;
+      // Untie & fade mooring rope cleanly once the boat pulls away from the wooden jetty
+      ropeMat.opacity = (1.0 - smoothstep(0.0, 0.032, travelT)) * 0.92;
       mooringRope.visible = ropeMat.opacity > 0.02;
 
-      const oarActive = smoothstep(0.0, 0.08, travelT) * (1.0 - smoothstep(0.92, 1.0, travelT));
-      const strokePhase = travelT * 30.0 + (reducedMotion ? 0 : elapsed * 0.55 * oarActive);
-      const sweep = Math.sin(strokePhase) * 0.36 * oarActive;
-      const dip = Math.cos(strokePhase) * 0.11 * oarActive;
-      boat.leftOar.rotation.y = lerp(0.18, sweep, oarActive);
-      boat.leftOar.rotation.z = lerp(-0.14, -0.05 + dip, oarActive);
-      boat.rightOar.rotation.y = lerp(-0.18, -sweep, oarActive);
-      boat.rightOar.rotation.z = lerp(0.14, 0.05 - dip, oarActive);
+      // ---- Calm Graceful 3D Elliptical Rowing Stroke (gentle ~34deg sweep + smooth water dip!) ----
+      const deployT = smoothstep(0.0, 0.065, travelT); // 0 = tucked neatly beside jetty, 1 = deployed in open lake
+      const strokeSweep = Math.cos(oarPhase) * 0.30 * Math.max(oarEnergy, 0.12);
+      const inWaterSignal = Math.sin(oarPhase); // > 0 on power pull stroke, < 0 on lifted recovery
+      const activeDip = lerp(0.14, 0.42, smoothstep(-0.18, 0.36, inWaterSignal));
+      const poisedDip = 0.14; // Resting gently clear above water when paused mid-lake
+      const deployedDip = lerp(poisedDip, activeDip, oarEnergy);
+      const featherAngle = lerp(0.0, 0.85, smoothstep(0.12, -0.35, inWaterSignal)) * oarEnergy;
 
-      // Camera gliding along spline, then lifting up toward peak for rising sun finale
+      // Moored tucked pose keeps left oar completely clear of the wooden jetty pilings
+      const finalSweep = lerp(-1.12, strokeSweep, deployT);
+      const finalDip = lerp(0.08, deployedDip, deployT);
+
+      // Symmetric yaw (+forward toward bow on both sides) & symmetric downward plunge into water!
+      boat.leftOar.yawPivot.rotation.y = -finalSweep;
+      boat.leftOar.pitchPivot.rotation.z = finalDip;
+      boat.leftOar.featherPivot.rotation.x = featherAngle;
+
+      boat.rightOar.yawPivot.rotation.y = finalSweep;
+      boat.rightOar.pitchPivot.rotation.z = -finalDip;
+      boat.rightOar.featherPivot.rotation.x = -featherAngle;
+
+      boat.group.updateMatrixWorld(true);
+      boat.leftOar.bladeTip.getWorldPosition(leftBladeWorld);
+      boat.rightOar.bladeTip.getWorldPosition(rightBladeWorld);
+
+      // Trigger splash ripples & mist whenever oar blades genuinely plunge below the lake surface!
+      const bladeSubmersion = clamp01((-Math.min(leftBladeWorld.y, rightBladeWorld.y) + 0.04) * 3.8);
+      const targetSplash = bladeSubmersion * oarEnergy * deployT;
+      oarSplashSmooth = lerp(oarSplashSmooth, targetSplash, Math.min(1, dt * (targetSplash > oarSplashSmooth ? 12.0 : 3.2)));
+
+      // ---- Grounded Water-Level Finale: NO vertical lift! Camera stays low (y≈6) and smoothly finishes looking UP at the towering mountains & half-eclipsed sun! ----
       camPosCurve.getPointAt(travelT, camPos);
-      camPos.x += mouseSmooth.x * 0.38;
-      camPos.y += -mouseSmooth.y * 0.22 + finaleT * 5.2;
-      camPos.z -= finaleT * 3.5;
+      camPos.x += mouseSmooth.x * 0.75;
+      camPos.y -= mouseSmooth.y * 0.35;
 
+      // Keep the Center Mountain centered the ENTIRE journey (NO artificial panning to islands!) —
+      // instead, our S-shaped dolly position glides directly in front of each island so it fills the screen briefly,
+      // then sweeps cleanly around its side while keeping the snow mountain majestically centered ahead!
+      const horizonT = smoothstep(0.0, 0.90, travelT);
       lookBasePos.set(
-        lerp(0.0, boatPos.x * 0.5, travelT) + mouseSmooth.x * 0.25,
-        lerp(6.4, 8.6, travelT),
-        lerp(-38.0, -108.0, travelT)
+        lerp(0.0, -10.0, horizonT) + mouseSmooth.x * 1.1,
+        lerp(56.0, 48.0, horizonT) - mouseSmooth.y * 0.45,
+        lerp(-520.0, -760.0, horizonT)
       );
+
       camTarget.copy(lookBasePos);
-      camTarget.y = lerp(lookBasePos.y, 29.2, finaleT);
-      camTarget.x = lerp(lookBasePos.x, 3.6, finaleT);
-      camTarget.z = lerp(lookBasePos.z, -112.0, finaleT);
+      camTarget.y = lerp(lookBasePos.y, 302.0, lookUpT);
+      camTarget.x = lerp(lookBasePos.x, 26.0, lookUpT);
+      camTarget.z = lerp(lookBasePos.z, -760.0, lookUpT);
 
       camera.position.copy(camPos);
       camera.lookAt(camTarget);
-      camera.rotation.z += Math.sin(travelT * Math.PI * 2.0) * 0.012 * (1.0 - finaleT);
+      camera.rotation.z += Math.sin(travelT * Math.PI * 2.0) * 0.006 * (1.0 - lookUpT);
 
-      // Rising sun slowly emerges from behind the central snow peak shoulder during finale
-      risingSun.group.position.set(lerp(11.5, 9.5, finaleT), lerp(22.0, 56.5, finaleT), -138.0);
-      risingSun.uniforms.uTime.value = elapsed;
-      risingSun.uniforms.uSunRise.value = finaleT;
+      // Rising Sun climbs to (128, 990, -1520) -> from water-level cam (-8, 6, -304), its ray crosses z=-760 at (43.5, 375)
+      // putting only the bottom ~25% behind the sunlit mountain shoulder (y≈356) and 75% blazing proudly above the ridge!
+      const sunY = lerp(260.0, 990.0, smoothstep(0.0, 1.0, atm.progress));
+      const sunX = lerp(176.0, 128.0, atm.progress);
+      risingSun.group.position.set(sunX, sunY, -1520.0);
       risingSun.group.lookAt(camera.position);
 
-      sky.uniforms.uSunRise.value = finaleT;
-      sky.uniforms.uTime.value = elapsed;
-
-      scene.fog.color.copy(fogColorStart).lerp(fogColorEnd, finaleT);
-      scene.fog.density = lerp(0.0044, 0.0034, finaleT);
-
-      sunLight.intensity = lerp(1.6, 2.08, finaleT);
-      sunLight.position.set(lerp(42, 18, finaleT), lerp(34, 48, finaleT), lerp(18, -32, finaleT));
-      hemiLight.intensity = lerp(1.15, 1.32, finaleT);
-
-      const edgeCool = new THREE.Color("#d9f5fb");
-      const edgeWarm = new THREE.Color("#ffeec9");
-      const blendedEdge = edgeCool.lerp(edgeWarm, finaleT * 0.72);
-      for (let i = 0; i < mountainEdgeMats.length; i++) {
-        mountainEdgeMats[i].color.copy(blendedEdge);
+      // Update animated world systems (skip off-screen opening cabin/jetty animations when far past opening cove!)
+      if (camPos.z > 24.0) {
+        cabin.update(elapsed, atm.progress);
+        jetty.update(elapsed, atm.progress);
       }
-
-      cabin.update(elapsed);
+      if (camPos.z > -300.0 && camPos.z < 55.0) {
+        islands.update(elapsed, atm.progress);
+      }
+      if (camPos.z < -80.0) {
+        frozenIce.update(elapsed, atm.progress);
+      }
+      medievalPaths.update(elapsed, atm.progress);
+      lakeMist.update(elapsed, camPos, atm);
+      boat.updateLantern(elapsed, atm.progress);
       clouds.update(elapsed);
-      spray.update(elapsed, boatPos, wakeIntensity);
+      oarMist.update(elapsed, leftBladeWorld, rightBladeWorld, oarSplashSmooth, atm);
       if (!reducedMotion) {
-        snow.update(dt, elapsed, camPos, finaleT);
+        snow.update(dt, elapsed, camPos, atm);
       }
 
-      // ---- Planar Real-Time Lake Reflection Pass ----
-      reflCamera.fov = camera.fov;
-      reflCamera.aspect = camera.aspect;
-      reflCamera.position.set(camPos.x, -camPos.y, camPos.z);
-      reflCamera.up.set(0, 1, 0);
-      reflCamera.lookAt(camTarget.x, -camTarget.y, camTarget.z);
-      reflCamera.updateMatrixWorld();
-      reflCamera.updateProjectionMatrix();
+      // ---- Planar Real-Time Lake Reflection Pass (skip completely when camera pitches up past horizon & lake is off-screen!) ----
+      const camPitch = Math.atan2(camTarget.y - camPos.y, Math.max(1, Math.hypot(camTarget.x - camPos.x, camTarget.z - camPos.z)));
+      const halfVRad = (camera.fov * Math.PI) / 360.0;
+      const lakeVisible = (camPitch - halfVRad) < 0.03;
+      lake.mesh.visible = lakeVisible;
+      const shouldUpdateRefl = lakeVisible && (!isMobile || (frameIndex % 2 === 0));
+      frameIndex++;
+      if (shouldUpdateRefl) {
+        reflCamera.fov = camera.fov;
+        reflCamera.aspect = camera.aspect;
+        reflCamera.position.set(camPos.x, -camPos.y, camPos.z);
+        reflCamera.up.set(0, 1, 0);
+        reflCamera.lookAt(camTarget.x, -camTarget.y, camTarget.z);
+        reflCamera.updateMatrixWorld();
+        reflCamera.updateProjectionMatrix();
 
-      reflMatrix.multiplyMatrices(reflCamera.projectionMatrix, reflCamera.matrixWorldInverse);
-      lake.uniforms.uReflMatrix.value.copy(reflMatrix);
-      lake.uniforms.uTime.value = elapsed;
+        reflMatrix.multiplyMatrices(reflCamera.projectionMatrix, reflCamera.matrixWorldInverse);
+        lake.uniforms.uReflMatrix.value.copy(reflMatrix);
+
+        applyFrustumCulling(reflCamera);
+        lake.mesh.visible = false;
+        lakeMist.group.visible = false;
+        snow.points.visible = false;
+        sharedUniforms.uClipY.value = -0.05;
+        renderer.clippingPlanes = [waterClipPlane];
+        renderer.setRenderTarget(reflectionTarget);
+        renderer.render(scene, reflCamera);
+        renderer.setRenderTarget(null);
+        renderer.clippingPlanes = [];
+        sharedUniforms.uClipY.value = -9999.0;
+        lake.mesh.visible = true;
+        lakeMist.group.visible = true;
+        snow.points.visible = true;
+      }
+      // Hide lake surface mist too when looking high up above the horizon
+      lakeMist.group.visible = lakeVisible;
       lake.uniforms.uBoatPos.value.set(boatPos.x, boatPos.z);
+      lake.uniforms.uBoatDir.value.copy(boatDir2D);
       lake.uniforms.uWakeIntensity.value = wakeIntensity;
-      lake.uniforms.uSunRise.value = finaleT;
+      lake.uniforms.uLeftOarPos.value.set(leftBladeWorld.x, leftBladeWorld.z);
+      lake.uniforms.uRightOarPos.value.set(rightBladeWorld.x, rightBladeWorld.z);
+      lake.uniforms.uOarSplash.value = oarSplashSmooth;
 
-      lake.mesh.visible = false;
-      snow.points.visible = false;
-      renderer.clippingPlanes = [waterClipPlane];
-      renderer.setRenderTarget(reflectionTarget);
-      renderer.render(scene, reflCamera);
-      renderer.setRenderTarget(null);
-      renderer.clippingPlanes = [];
-      lake.mesh.visible = true;
-      snow.points.visible = true;
-
-      // ---- Final Scene + Crisp CRT Shader Pass ----
+      // ---- Final Scene + Crisp Anti-Aliased CRT Shader Pass (frustum-culled strictly to main camera!) ----
+      applyFrustumCulling(camera);
       crtPass.render(renderer, scene, camera);
     };
 
     const animate = (now) => {
-      if (disposed) return;
+      if (disposed || contextLost) return;
+      rafId = requestAnimationFrame(animate);
+      if (document.hidden) return; // Pause rendering when phone/browser tab is backgrounded
       const dt = Math.min((now - lastTime) / 1000, 0.05);
       lastTime = now;
       renderFrame(dt);
-      rafId = requestAnimationFrame(animate);
     };
 
     renderFrame(0.016);
@@ -851,6 +1238,8 @@ export async function initAlpineScene(canvas, timeline, { onReady, onError } = {
         if (rafId) cancelAnimationFrame(rafId);
         window.removeEventListener("pointermove", handlePointerMove);
         window.removeEventListener("resize", handleResize);
+        canvas.removeEventListener("webglcontextlost", handleContextLost);
+        document.removeEventListener("visibilitychange", handleVisibilityChange);
         reflectionTarget.dispose();
         crtPass.dispose();
         renderer.dispose();
