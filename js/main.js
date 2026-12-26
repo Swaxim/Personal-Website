@@ -3,6 +3,7 @@ import { initGitHubRepos } from "./github.js";
 import { initAlpineScene } from "./scene.js";
 
 const CRT_STORAGE_KEY = "swaxim_crt_enabled_v1";
+const UI_STORAGE_KEY = "swaxim_ui_visible_v1";
 
 function clamp01(v) {
   return Math.max(0, Math.min(1, v));
@@ -134,6 +135,8 @@ function bootstrap() {
   const stageEl = document.getElementById("scene-stage");
   const canvas = document.getElementById("webgl-canvas");
   const scrollCue = document.getElementById("scroll-cue");
+  const uiToggleBtn = document.getElementById("ui-toggle");
+  const uiToggleLabel = document.getElementById("ui-toggle-label");
   const crtToggleBtn = document.getElementById("crt-toggle");
   const crtToggleLabel = document.getElementById("crt-toggle-label");
   const railList = document.getElementById("chapter-rail-list");
@@ -158,6 +161,40 @@ function bootstrap() {
 
   // Shortcut buttons
   document.getElementById("back-to-shore-btn")?.addEventListener("click", () => scrollToProgress(0));
+
+  // UI visibility toggle state (lets users enjoy the full 3D scene without pop-up HUD cards!)
+  let uiVisible = true;
+  try {
+    const storedUi = localStorage.getItem(UI_STORAGE_KEY);
+    if (storedUi === "0") uiVisible = false;
+  } catch {
+    // Ignore storage issues
+  }
+
+  const applyUiState = () => {
+    document.body.classList.toggle("ui-hidden", !uiVisible);
+    uiToggleBtn?.setAttribute("aria-pressed", String(uiVisible));
+    if (uiToggleLabel) uiToggleLabel.textContent = uiVisible ? "UI: ON" : "UI: OFF";
+  };
+  applyUiState();
+
+  const toggleUi = () => {
+    uiVisible = !uiVisible;
+    try {
+      localStorage.setItem(UI_STORAGE_KEY, uiVisible ? "1" : "0");
+    } catch {
+      // Ignore storage issues
+    }
+    applyUiState();
+  };
+
+  uiToggleBtn?.addEventListener("click", toggleUi);
+
+  window.addEventListener("keydown", (e) => {
+    const tag = e.target?.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === "h" || e.key === "H") toggleUi();
+  });
 
   // CRT toggle state persisted locally
   let crtEnabled = true;
@@ -248,8 +285,8 @@ function bootstrap() {
     const dt = Math.min((now - lastFrame) / 1000, 0.05);
     lastFrame = now;
 
-    // Gentle buttery exponential damping so scrolling up & down feels like scrubbing film
-    const ease = reducedMotion ? 1.0 : 1 - Math.exp(-dt * 7.5);
+    // Brisk responsive exponential damping so scrolling feels quick, smooth, and natural
+    const ease = reducedMotion ? 1.0 : 1 - Math.exp(-dt * 11.0);
     smoothProgress += (targetProgress - smoothProgress) * ease;
     if (Math.abs(targetProgress - smoothProgress) < 0.0002) smoothProgress = targetProgress;
 
@@ -261,13 +298,37 @@ function bootstrap() {
   updateHud(smoothProgress);
   requestAnimationFrame(tick);
 
+  const rootStyle = document.documentElement.style;
+  let lastHudTintBucket = -1;
+
+  const syncHudAtmosphereTint = (atm) => {
+    // Quantize to ~60 smooth steps so DOM CSS variables update lightly without style thrash
+    const bucket = Math.round((atm.progress ?? 0) * 60);
+    if (bucket === lastHudTintBucket) return;
+    lastHudTintBucket = bucket;
+    const t = bucket / 60;
+
+    // Cool frosted lavender-ice at twilight dusk -> warm frosted pearl-peach at vibrant sunrise
+    const r = Math.round(241 + (254 - 241) * t);
+    const g = Math.round(240 + (247 - 240) * t);
+    const b = Math.round(251 + (241 - 251) * t);
+    const br = Math.round(252 + (255 - 252) * t);
+    const bg = Math.round(250 + (246 - 250) * t);
+    const bb = Math.round(255 + (238 - 255) * t);
+    rootStyle.setProperty("--glass-bg", `rgba(${r}, ${g}, ${b}, 0.78)`);
+    rootStyle.setProperty("--glass-bg-strong", `rgba(${Math.min(255, r + 4)}, ${Math.min(255, g + 4)}, ${Math.min(255, b + 3)}, 0.92)`);
+    rootStyle.setProperty("--glass-border", `rgba(${br}, ${bg}, ${bb}, 0.86)`);
+  };
+
   // Initialize Three.js WebGL world (poster image gracefully stays visible if WebGL or CDN fails)
   if (canvas) {
     initAlpineScene(canvas, SITE_CONFIG.timeline, {
       onReady: () => {
         stageEl?.classList.add("webgl-ready");
       },
+      onAtmosphere: syncHudAtmosphereTint,
       onError: (err) => {
+        stageEl?.classList.remove("webgl-ready");
         console.warn("3D scene unavailable, keeping poster fallback:", err);
       }
     }).then((handle) => {

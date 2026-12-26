@@ -11,8 +11,8 @@ export function createCRTPass(THREE, width, height, { mobile = false, isWebGL2 =
     magFilter: THREE.LinearFilter,
     format: THREE.RGBAFormat,
     type: THREE.UnsignedByteType,
-    // 4x MSAA on WebGL2 eliminates stair-stepped / pixelated polygon & line edges completely
-    samples: isWebGL2 ? (mobile ? 2 : 4) : 0
+    // 4x MSAA on desktop WebGL2; 0 on mobile for rock-solid iOS Safari / Android GPU performance
+    samples: isWebGL2 ? (mobile ? 0 : 4) : 0
   });
 
   const postScene = new THREE.Scene();
@@ -28,8 +28,8 @@ export function createCRTPass(THREE, width, height, { mobile = false, isWebGL2 =
     // Tiny outer-corner-only fringe so trees, cabin, and central mountain stay silky smooth
     uAberration: { value: mobile ? 0.0007 : 0.0011 },
     uVignette: { value: mobile ? 0.22 : 0.28 },
-    uGrain: { value: 0.011 },
-    uBloom: { value: 0.24 }
+    uGrain: { value: mobile ? 0.006 : 0.011 },
+    uBloom: { value: mobile ? 0.0 : 0.28 }
   };
 
   const vertexShader = /* glsl */ `
@@ -115,10 +115,12 @@ export function createCRTPass(THREE, width, height, { mobile = false, isWebGL2 =
       float b = texture2D(tDiffuse, clamp(safeUv - abOffset, 0.001, 0.999)).b;
       vec3 color = vec3(r, g, b);
 
-      // Soft warm halation bloom on sunlit mountain ridges, cabin glow & rising sun
-      vec2 texel = 1.0 / max(uResolution, vec2(1.0));
-      vec3 bloom = sampleSoftBloom(safeUv, texel);
-      color += bloom * vec3(1.06, 1.01, 0.94) * (uBloom * mix(0.45, 1.0, uEnabled));
+      // Soft warm halation bloom on desktop (skipped cleanly on mobile phones to save 8 texture fetches/pixel!)
+      if (uBloom > 0.01) {
+        vec2 texel = 1.0 / max(uResolution, vec2(1.0));
+        vec3 bloom = sampleSoftBloom(safeUv, texel);
+        color += bloom * vec3(1.06, 1.01, 0.94) * (uBloom * mix(0.45, 1.0, uEnabled));
+      }
 
       // Self-contained ACES filmic tone mapping & sRGB encode
       vec3 exposed = color * 1.05;

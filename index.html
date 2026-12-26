@@ -29,8 +29,12 @@
     <div class="crt-frame"></div>
   </div>
 
-  <!-- Minimal top chrome (top-left progress pill removed per request) -->
+  <!-- Minimal top-right chrome: UI visibility toggle + CRT shader toggle -->
   <header class="top-chrome" aria-label="Site controls">
+    <button type="button" id="ui-toggle" class="chrome-pill ui-toggle-btn" aria-pressed="true" title="Hide or show pop-up UI cards (shortcut: H)">
+      <span class="ui-indicator" aria-hidden="true"></span>
+      <span id="ui-toggle-label">UI: ON</span>
+    </button>
     <button type="button" id="crt-toggle" class="chrome-pill crt-toggle-btn" aria-pressed="true" title="Toggle CRT scanlines and shader">
       <span class="crt-indicator" aria-hidden="true"></span>
       <span id="crt-toggle-label">CRT: ON</span>
