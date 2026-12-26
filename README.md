@@ -25,5 +25,5 @@ Because native ES Modules are used, serve the folder over HTTP (for example with
 ```powershell
 python -m http.server 8000
 ```
-
-Then open `http://localhost:8000` in your browser.
+Links
+https://swaxim.github.io/Personal-Website/
