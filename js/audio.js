@@ -80,8 +80,13 @@ export function initBackgroundAudio(musicConfig) {
   let audioCtx = null;
   let analyser = null;
   let gainNode = null;
+  let sfxMasterGain = null;
   let freqBins = null;
   let graphConnected = false;
+
+  let currentProgress = 0;
+  let inBellZone = false;
+  let lastBellAt = -999;
 
   const effectiveVolume = () => (muted || browserAutoplayMuted ? 0 : volume);
 
@@ -92,12 +97,61 @@ export function initBackgroundAudio(musicConfig) {
       audio.volume = 1.0;
       try {
         gainNode.gain.setTargetAtTime(eff, audioCtx.currentTime, 0.025);
+        if (sfxMasterGain) {
+          sfxMasterGain.gain.setTargetAtTime(isPlaying ? eff : 0, audioCtx.currentTime, 0.08);
+        }
       } catch {
         gainNode.gain.value = eff;
+        if (sfxMasterGain) sfxMasterGain.gain.value = isPlaying ? eff : 0;
       }
     } else {
       audio.volume = eff;
     }
+  };
+
+  /**
+   * Synthesize a single warm, distant bronze cathedral bell toll with a soft mountain-valley echo.
+   */
+  const playDistantBell = () => {
+    if (!audioCtx || !sfxMasterGain || audioCtx.state !== "running") return;
+    if (!isPlaying || effectiveVolume() <= 0.001) return;
+
+    const triggerStrike = (delaySec, levelScale, filterHz) => {
+      const t0 = audioCtx.currentTime + delaySec;
+      const bellFilter = audioCtx.createBiquadFilter();
+      bellFilter.type = "lowpass";
+      bellFilter.frequency.setValueAtTime(filterHz, t0);
+      bellFilter.connect(sfxMasterGain);
+
+      // Authentic warm bronze bell harmonic partials (hum, prime, minor-3rd tierce, fifth, nominal)
+      const partials = [
+        { freq: 196.0, amp: 0.105, decay: 4.9 },
+        { freq: 392.0, amp: 0.082, decay: 3.6 },
+        { freq: 466.2, amp: 0.042, decay: 2.7 },
+        { freq: 587.3, amp: 0.036, decay: 2.3 },
+        { freq: 784.0, amp: 0.026, decay: 1.8 }
+      ];
+
+      partials.forEach((p) => {
+        const osc = audioCtx.createOscillator();
+        const g = audioCtx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(p.freq, t0);
+
+        g.gain.setValueAtTime(0.0001, t0);
+        g.gain.linearRampToValueAtTime(p.amp * levelScale, t0 + 0.038);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + p.decay);
+
+        osc.connect(g);
+        g.connect(bellFilter);
+        osc.start(t0);
+        osc.stop(t0 + p.decay + 0.06);
+      });
+    };
+
+    // Main distant toll across the lake + faint delayed valley echo off the snow mountains
+    triggerStrike(0.0, 1.0, 1450);
+    triggerStrike(0.36, 0.28, 860);
   };
 
   const ensureAudioGraph = () => {
@@ -117,6 +171,11 @@ export function initBackgroundAudio(musicConfig) {
       source.connect(analyser);
       analyser.connect(gainNode);
       gainNode.connect(audioCtx.destination);
+
+      // Subtle procedural bell SFX bus (scaled cleanly by the exact same volume bar & mute/pause controls)
+      sfxMasterGain = audioCtx.createGain();
+      sfxMasterGain.gain.value = isPlaying ? effectiveVolume() : 0;
+      sfxMasterGain.connect(audioCtx.destination);
 
       freqBins = new Uint8Array(analyser.frequencyBinCount);
       graphConnected = true;
@@ -264,13 +323,15 @@ export function initBackgroundAudio(musicConfig) {
 
   audio.addEventListener("play", () => {
     isPlaying = true;
-    awaitingGesture = false;
+    awaitingGesture = browserAutoplayMuted;
+    applyGain();
     syncPlayUI();
   });
 
   audio.addEventListener("pause", () => {
     if (!audio.ended) {
       isPlaying = false;
+      applyGain();
       syncPlayUI();
     }
   });
@@ -460,10 +521,30 @@ export function initBackgroundAudio(musicConfig) {
     detachGestureUnlock();
   }
 
+  const setProgress = (p) => {
+    currentProgress = clamp01(p);
+
+    // Trigger one soft distant cathedral bell chime when gliding past the 4x Bell Tower Island (with hysteresis + 14s cooldown)
+    if (currentProgress >= 0.49 && currentProgress <= 0.64) {
+      if (!inBellZone) {
+        inBellZone = true;
+        const nowSec = performance.now() * 0.001;
+        if (nowSec - lastBellAt > 14.0) {
+          lastBellAt = nowSec;
+          playDistantBell();
+        }
+      }
+    } else if (currentProgress < 0.42 || currentProgress > 0.70) {
+      inBellZone = false;
+    }
+  };
+
   return {
+    setProgress,
     play: () => attemptPlay({ fromUserGesture: true }),
     pause: () => {
       userPaused = true;
+      persistAutoplayPref(false);
       audio.pause();
     },
     next: () => {
