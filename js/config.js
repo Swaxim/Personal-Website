@@ -48,7 +48,7 @@ export const SITE_CONFIG = {
   },
 
   // Contact & Social Links
-  contactLead: "Thanks for making it to the summit. Feel free to explore my code on GitHub or edit js/config.js to add your preferred email and socials.",
+  contactLead: "Thanks for making it to the summit. Feel free to explore my code on GitHub.",
   contacts: [
     {
       label: "GitHub",
@@ -58,7 +58,7 @@ export const SITE_CONFIG = {
     },
     {
       label: "Email",
-      value: "Add your email in js/config.js",
+      value: "bryant30706@gmail.com",
       href: null,
       note: "Replace href with mailto:you@example.com when ready"
     }
