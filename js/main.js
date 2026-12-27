@@ -135,6 +135,8 @@ function bootstrap() {
   initBackgroundAudio(SITE_CONFIG.music);
 
   const stageEl = document.getElementById("scene-stage");
+  const loadingScreen = document.getElementById("loading-screen");
+  const loadingStatus = document.getElementById("loading-status");
   const canvas = document.getElementById("webgl-canvas");
   const scrollCue = document.getElementById("scroll-cue");
   const uiToggleBtn = document.getElementById("ui-toggle");
@@ -322,16 +324,21 @@ function bootstrap() {
     rootStyle.setProperty("--glass-border", `rgba(${br}, ${bg}, ${bb}, 0.86)`);
   };
 
-  // Initialize Three.js WebGL world (poster image gracefully stays visible if WebGL or CDN fails)
+  // Initialize Three.js WebGL world (minimalistic loading screen fades out once first frame renders)
   if (canvas) {
     initAlpineScene(canvas, SITE_CONFIG.timeline, {
       onReady: () => {
         stageEl?.classList.add("webgl-ready");
+        loadingScreen?.classList.add("is-ready");
+        loadingScreen?.classList.remove("is-error");
       },
       onAtmosphere: syncHudAtmosphereTint,
       onError: (err) => {
         stageEl?.classList.remove("webgl-ready");
-        console.warn("3D scene unavailable, keeping poster fallback:", err);
+        loadingScreen?.classList.remove("is-ready");
+        loadingScreen?.classList.add("is-error");
+        if (loadingStatus) loadingStatus.textContent = "3D SCENE UNAVAILABLE";
+        console.warn("3D scene unavailable:", err);
       }
     }).then((handle) => {
       sceneHandle = handle;

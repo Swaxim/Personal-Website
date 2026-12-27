@@ -22,11 +22,21 @@
   </script>
 </head>
 <body class="crt-on">
-  <!-- Full-viewport 3D stage (with instant uploaded image poster & fallback) -->
+  <!-- Full-viewport 3D stage -->
   <div id="scene-stage" aria-hidden="true">
-    <img id="poster-fallback" src="assets/poster.jpg" alt="" decoding="async" />
     <canvas id="webgl-canvas"></canvas>
     <div class="crt-frame"></div>
+  </div>
+
+  <!-- Minimalistic loading screen (fades out once the 3D scene renders its first frame) -->
+  <div id="loading-screen" class="loading-screen" role="status" aria-live="polite">
+    <div class="loading-inner">
+      <span class="loading-brand">SWAXIM</span>
+      <div class="loading-bar" aria-hidden="true">
+        <span class="loading-bar-fill"></span>
+      </div>
+      <span id="loading-status" class="loading-status">LOADING</span>
+    </div>
   </div>
 
   <!-- Minimal top-right chrome: UI visibility toggle + CRT shader toggle -->
