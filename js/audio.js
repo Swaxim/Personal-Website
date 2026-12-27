@@ -1,0 +1,474 @@
+/**
+ * Background ambient music player + live Web Audio FFT visualizer.
+ * - Plays all configured MP3 tracks from ./assets/ sequentially in a continuous loop
+ * - Attempts immediate autoplay on load and seamlessly unlocks on the first user gesture if blocked by browser policy
+ * - Supports play/pause, next track, mute/unmute, and persistent volume slider (desktop + iOS Safari via GainNode)
+ */
+
+const VOLUME_STORAGE_KEY = "swaxim_audio_volume_v1";
+const MUTED_STORAGE_KEY = "swaxim_audio_muted_v1";
+const AUTOPLAY_STORAGE_KEY = "swaxim_audio_autoplay_v1";
+
+function clamp01(v) {
+  return Math.max(0, Math.min(1, v));
+}
+
+export function initBackgroundAudio(musicConfig) {
+  const tracks = musicConfig?.tracks || [];
+  const root = document.getElementById("audio-player");
+  if (!root || !tracks.length) return null;
+
+  const playBtn = document.getElementById("audio-play-btn");
+  const nextBtn = document.getElementById("audio-next-btn");
+  const muteBtn = document.getElementById("audio-mute-btn");
+  const authorEl = document.getElementById("audio-author");
+  const titleEl = document.getElementById("audio-title");
+  const volumeSlider = document.getElementById("audio-volume");
+  const vizCanvas = document.getElementById("audio-visualizer");
+  const vizCtx = vizCanvas?.getContext("2d") || null;
+
+  // Restore saved volume & mute state
+  let volume = typeof musicConfig.defaultVolume === "number" ? clamp01(musicConfig.defaultVolume) : 0.45;
+  let muted = false;
+  let lastNonZeroVolume = volume || 0.45;
+
+  try {
+    const savedVol = parseFloat(localStorage.getItem(VOLUME_STORAGE_KEY));
+    if (Number.isFinite(savedVol)) {
+      volume = clamp01(savedVol);
+      if (volume > 0.01) lastNonZeroVolume = volume;
+    }
+    if (localStorage.getItem(MUTED_STORAGE_KEY) === "1") {
+      muted = true;
+    }
+  } catch {
+    // Ignore storage issues
+  }
+
+  let currentIndex = 0;
+  let isPlaying = false;
+  let userPaused = false;
+  let awaitingGesture = false;
+  let browserAutoplayMuted = false;
+
+  try {
+    if (localStorage.getItem(AUTOPLAY_STORAGE_KEY) === "0") {
+      userPaused = true;
+    }
+  } catch {
+    // Ignore storage issues
+  }
+
+  const persistAutoplayPref = (enabled) => {
+    try {
+      localStorage.setItem(AUTOPLAY_STORAGE_KEY, enabled ? "1" : "0");
+    } catch {
+      // Ignore storage issues
+    }
+  };
+
+  // HTMLAudioElement driving the continuous playlist
+  const audio = new Audio();
+  audio.preload = "auto";
+  audio.autoplay = true;
+  if (window.location.protocol !== "file:") {
+    audio.crossOrigin = "anonymous";
+  }
+  audio.playsInline = true;
+
+  // Web Audio API graph (lazily initialized so browsers never log AudioContext-before-gesture warnings)
+  let audioCtx = null;
+  let analyser = null;
+  let gainNode = null;
+  let freqBins = null;
+  let graphConnected = false;
+
+  const effectiveVolume = () => (muted || browserAutoplayMuted ? 0 : volume);
+
+  const applyGain = () => {
+    const eff = effectiveVolume();
+    audio.muted = muted || browserAutoplayMuted;
+    if (gainNode && audioCtx) {
+      audio.volume = 1.0;
+      try {
+        gainNode.gain.setTargetAtTime(eff, audioCtx.currentTime, 0.025);
+      } catch {
+        gainNode.gain.value = eff;
+      }
+    } else {
+      audio.volume = eff;
+    }
+  };
+
+  const ensureAudioGraph = () => {
+    if (graphConnected) return true;
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return false;
+    try {
+      audioCtx = new Ctx();
+      const source = audioCtx.createMediaElementSource(audio);
+      analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 128;
+      analyser.smoothingTimeConstant = 0.78;
+      gainNode = audioCtx.createGain();
+      gainNode.gain.value = effectiveVolume();
+
+      // Route source -> analyser -> gain -> speakers so visualizer stays lively even at low ambient volume
+      source.connect(analyser);
+      analyser.connect(gainNode);
+      gainNode.connect(audioCtx.destination);
+
+      freqBins = new Uint8Array(analyser.frequencyBinCount);
+      graphConnected = true;
+      audio.volume = 1.0;
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const syncVolumeUI = () => {
+    const eff = effectiveVolume();
+    const pct = Math.round(eff * 100);
+    if (volumeSlider) {
+      volumeSlider.value = String(pct);
+      volumeSlider.style.setProperty("--vol-pct", `${pct}%`);
+      volumeSlider.setAttribute("aria-valuetext", `${pct}%`);
+    }
+    root.classList.toggle("is-muted", eff <= 0.001);
+    if (muteBtn) {
+      muteBtn.setAttribute("aria-pressed", String(eff <= 0.001));
+      muteBtn.setAttribute("aria-label", eff <= 0.001 ? "Unmute background music" : "Mute background music");
+      muteBtn.title = eff <= 0.001 ? "Unmute" : "Mute";
+    }
+  };
+
+  const syncPlayUI = () => {
+    root.classList.toggle("is-playing", isPlaying);
+    root.classList.toggle("is-awaiting-gesture", awaitingGesture && !isPlaying);
+    if (playBtn) {
+      playBtn.setAttribute("aria-pressed", String(isPlaying));
+      playBtn.setAttribute("aria-label", isPlaying ? "Pause background music" : "Play background music");
+      playBtn.title = isPlaying
+        ? "Pause music"
+        : awaitingGesture
+          ? "Click anywhere or press play to start music"
+          : "Play music";
+    }
+  };
+
+  const loadTrack = (idx) => {
+    currentIndex = ((idx % tracks.length) + tracks.length) % tracks.length;
+    const track = tracks[currentIndex];
+    audio.src = `assets/${encodeURIComponent(track.file)}`;
+    if (authorEl) authorEl.textContent = track.author;
+    if (titleEl) titleEl.textContent = track.title;
+    root.setAttribute("aria-label", `Background music: ${track.author} — ${track.title}`);
+  };
+
+  const attemptPlay = async ({ fromUserGesture = false } = {}) => {
+    if (fromUserGesture) {
+      browserAutoplayMuted = false;
+      ensureAudioGraph();
+    }
+    if (audioCtx && audioCtx.state === "suspended") {
+      try {
+        await audioCtx.resume();
+      } catch {
+        // Ignore resume failure prior to gesture
+      }
+    }
+    applyGain();
+    try {
+      await audio.play();
+      isPlaying = true;
+      awaitingGesture = browserAutoplayMuted;
+      userPaused = false;
+      syncPlayUI();
+      syncVolumeUI();
+      return true;
+    } catch {
+      // If browser autoplay policy blocks unmuted playback on initial entry, immediately start muted
+      // so the track is already running and unmutes instantaneously on the first click/tap/keypress!
+      if (!fromUserGesture && !userPaused) {
+        try {
+          browserAutoplayMuted = true;
+          audio.muted = true;
+          await audio.play();
+          isPlaying = true;
+          awaitingGesture = true;
+          syncPlayUI();
+          syncVolumeUI();
+          return false;
+        } catch {
+          browserAutoplayMuted = false;
+        }
+      }
+      isPlaying = false;
+      awaitingGesture = !userPaused;
+      syncPlayUI();
+      return false;
+    }
+  };
+
+  // Unlock full unmuted audio & live FFT visualizer automatically on the very first user gesture
+  const gestureEvents = ["pointerdown", "mousedown", "click", "touchstart", "touchend", "keydown"];
+  const handleFirstGesture = async (e) => {
+    // Let play/next/mute buttons handle their own click cleanly without double-toggling
+    if (e?.target && (playBtn?.contains(e.target) || nextBtn?.contains(e.target) || muteBtn?.contains(e.target))) {
+      return;
+    }
+    if (userPaused) {
+      detachGestureUnlock();
+      return;
+    }
+    if (isPlaying && !browserAutoplayMuted) {
+      if (!graphConnected) {
+        ensureAudioGraph();
+        if (audioCtx && audioCtx.state === "suspended") {
+          try {
+            await audioCtx.resume();
+          } catch {
+            // Keep playing natively
+          }
+        }
+        applyGain();
+      }
+      detachGestureUnlock();
+      return;
+    }
+    const ok = await attemptPlay({ fromUserGesture: true });
+    if (ok) detachGestureUnlock();
+  };
+
+  const detachGestureUnlock = () => {
+    gestureEvents.forEach((ev) => window.removeEventListener(ev, handleFirstGesture, true));
+  };
+
+  gestureEvents.forEach((ev) => window.addEventListener(ev, handleFirstGesture, { capture: true, passive: true }));
+
+  // Retry immediate unmuted autoplay once metadata/audio buffer is ready on initial load
+  audio.addEventListener("canplay", () => {
+    if (!isPlaying && !userPaused) {
+      attemptPlay({ fromUserGesture: false });
+    }
+  }, { once: true });
+
+  // Advance seamlessly to next track when current song ends
+  audio.addEventListener("ended", () => {
+    loadTrack(currentIndex + 1);
+    if (!userPaused) {
+      attemptPlay({ fromUserGesture: graphConnected });
+    }
+  });
+
+  audio.addEventListener("play", () => {
+    isPlaying = true;
+    awaitingGesture = false;
+    syncPlayUI();
+  });
+
+  audio.addEventListener("pause", () => {
+    if (!audio.ended) {
+      isPlaying = false;
+      syncPlayUI();
+    }
+  });
+
+  playBtn?.addEventListener("click", async (e) => {
+    e.stopPropagation();
+    detachGestureUnlock();
+    if (isPlaying && !browserAutoplayMuted) {
+      userPaused = true;
+      awaitingGesture = false;
+      persistAutoplayPref(false);
+      audio.pause();
+      isPlaying = false;
+      syncPlayUI();
+    } else {
+      userPaused = false;
+      persistAutoplayPref(true);
+      await attemptPlay({ fromUserGesture: true });
+    }
+  });
+
+  nextBtn?.addEventListener("click", async (e) => {
+    e.stopPropagation();
+    detachGestureUnlock();
+    loadTrack(currentIndex + 1);
+    userPaused = false;
+    persistAutoplayPref(true);
+    await attemptPlay({ fromUserGesture: true });
+  });
+
+  muteBtn?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (browserAutoplayMuted) {
+      browserAutoplayMuted = false;
+      muted = false;
+      if (volume <= 0.01) volume = lastNonZeroVolume || 0.45;
+      detachGestureUnlock();
+      attemptPlay({ fromUserGesture: true });
+      return;
+    }
+    if (effectiveVolume() <= 0.001) {
+      muted = false;
+      if (volume <= 0.01) volume = lastNonZeroVolume || 0.45;
+    } else {
+      lastNonZeroVolume = volume;
+      muted = true;
+    }
+    try {
+      localStorage.setItem(VOLUME_STORAGE_KEY, String(volume));
+      localStorage.setItem(MUTED_STORAGE_KEY, muted ? "1" : "0");
+    } catch {
+      // Ignore
+    }
+    applyGain();
+    syncVolumeUI();
+  });
+
+  volumeSlider?.addEventListener("input", (e) => {
+    e.stopPropagation();
+    const raw = parseFloat(volumeSlider.value);
+    volume = clamp01(Number.isFinite(raw) ? raw / 100 : 0.45);
+    if (volume > 0.01) {
+      lastNonZeroVolume = volume;
+      muted = false;
+      if (browserAutoplayMuted) {
+        browserAutoplayMuted = false;
+        detachGestureUnlock();
+        attemptPlay({ fromUserGesture: true });
+      }
+    } else {
+      muted = true;
+    }
+    try {
+      localStorage.setItem(VOLUME_STORAGE_KEY, String(volume));
+      localStorage.setItem(MUTED_STORAGE_KEY, muted ? "1" : "0");
+    } catch {
+      // Ignore
+    }
+    applyGain();
+    syncVolumeUI();
+  });
+
+  // ---- Real-Time Canvas Audio Visualizer (smooth rounded equalizer bars matching site teal/gold theme) ----
+  const BAR_COUNT = 12;
+  const smoothLevels = new Float32Array(BAR_COUNT);
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  const resizeVisualizer = () => {
+    if (!vizCanvas) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const rect = vizCanvas.getBoundingClientRect();
+    const cssW = Math.max(44, Math.round(rect.width || 48));
+    const cssH = Math.max(16, Math.round(rect.height || 18));
+    if (vizCanvas.width !== Math.round(cssW * dpr) || vizCanvas.height !== Math.round(cssH * dpr)) {
+      vizCanvas.width = Math.round(cssW * dpr);
+      vizCanvas.height = Math.round(cssH * dpr);
+    }
+  };
+  resizeVisualizer();
+  window.addEventListener("resize", resizeVisualizer, { passive: true });
+
+  let lastVizTime = performance.now();
+  const drawVisualizer = (now) => {
+    requestAnimationFrame(drawVisualizer);
+    if (!vizCanvas || !vizCtx || document.hidden) return;
+
+    const dt = Math.min((now - lastVizTime) / 1000, 0.05);
+    lastVizTime = now;
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = vizCanvas.width / dpr;
+    const h = vizCanvas.height / dpr;
+    vizCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    vizCtx.clearRect(0, 0, w, h);
+
+    const effVol = effectiveVolume();
+    const active = isPlaying && effVol > 0.001;
+    let hasLiveFft = false;
+
+    if (active && analyser && freqBins && audioCtx && audioCtx.state === "running") {
+      analyser.getByteFrequencyData(freqBins);
+      let energySum = 0;
+      for (let k = 0; k < 28; k++) energySum += freqBins[k];
+      hasLiveFft = energySum > 8;
+    }
+
+    const volScale = active ? (0.38 + 0.62 * Math.sqrt(effVol)) : 0;
+    const gap = 2.0;
+    const barW = Math.max(1.8, (w - gap * (BAR_COUNT - 1)) / BAR_COUNT);
+    const tSec = now * 0.001;
+
+    for (let i = 0; i < BAR_COUNT; i++) {
+      let target = 0.14;
+      if (active) {
+        if (hasLiveFft) {
+          // Spread across warm piano/ambient low-to-upper-mid frequency bins (bins 1..30)
+          const binIdx = Math.min(freqBins.length - 1, 1 + Math.floor(Math.pow(i / (BAR_COUNT - 1), 1.35) * 26));
+          const b0 = freqBins[binIdx] || 0;
+          const b1 = freqBins[Math.min(freqBins.length - 1, binIdx + 1)] || b0;
+          const norm = ((b0 * 0.65 + b1 * 0.35) / 255);
+          target = Math.max(0.16, Math.min(1.0, Math.pow(norm, 0.85) * 1.18 * volScale));
+        } else if (!reducedMotion) {
+          // Gentle organic ambient motion while audio plays prior to Web Audio FFT attach
+          const wave =
+            0.5 +
+            0.28 * Math.sin(tSec * 2.6 + i * 0.72) +
+            0.22 * Math.cos(tSec * 4.1 - i * 1.15);
+          target = Math.max(0.16, Math.min(0.95, wave * 0.78 * volScale));
+        } else {
+          target = 0.45 * volScale;
+        }
+      }
+
+      const rate = target > smoothLevels[i] ? 16.0 : 8.5;
+      smoothLevels[i] += (target - smoothLevels[i]) * (1 - Math.exp(-dt * rate));
+
+      const barH = Math.max(2.5, smoothLevels[i] * (h - 2));
+      const x = i * (barW + gap);
+      const y = (h - barH) * 0.5;
+      const r = barW * 0.5;
+
+      // Blend smoothly from site accent-teal (#246f82) to warm sunrise accent-gold (#bc7b3b) on louder peaks
+      const peak = clamp01((smoothLevels[i] - 0.35) / 0.65);
+      const cr = Math.round(36 + (188 - 36) * peak);
+      const cg = Math.round(111 + (123 - 111) * peak);
+      const cb = Math.round(130 + (59 - 130) * peak);
+      vizCtx.fillStyle = active ? `rgba(${cr}, ${cg}, ${cb}, 0.92)` : "rgba(58, 89, 102, 0.36)";
+
+      vizCtx.beginPath();
+      if (typeof vizCtx.roundRect === "function") {
+        vizCtx.roundRect(x, y, barW, barH, r);
+      } else {
+        vizCtx.rect(x, y, barW, barH);
+      }
+      vizCtx.fill();
+    }
+  };
+  requestAnimationFrame(drawVisualizer);
+
+  // Load first track, sync UI, and start background music immediately unless user previously paused it
+  loadTrack(0);
+  syncVolumeUI();
+  syncPlayUI();
+  if (!userPaused) {
+    attemptPlay({ fromUserGesture: false });
+  } else {
+    detachGestureUnlock();
+  }
+
+  return {
+    play: () => attemptPlay({ fromUserGesture: true }),
+    pause: () => {
+      userPaused = true;
+      audio.pause();
+    },
+    next: () => {
+      loadTrack(currentIndex + 1);
+      return attemptPlay({ fromUserGesture: true });
+    }
+  };
+}

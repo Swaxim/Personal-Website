@@ -52,6 +52,60 @@
     <span class="scroll-cue-line"></span>
   </div>
 
+  <!-- Bottom-left background music capsule (Apple liquid-glass pill shape without glass distortion effects) -->
+  <aside id="audio-player" class="audio-player" aria-label="Background music player">
+    <div class="audio-controls">
+      <button type="button" id="audio-play-btn" class="audio-icon-btn audio-play-btn" aria-pressed="false" aria-label="Play background music" title="Play music">
+        <svg class="icon-play" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <polygon points="6,4 20,12 6,20" />
+        </svg>
+        <svg class="icon-pause" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <rect x="5" y="4" width="5" height="16" rx="1.2" />
+          <rect x="14" y="4" width="5" height="16" rx="1.2" />
+        </svg>
+      </button>
+      <button type="button" id="audio-next-btn" class="audio-icon-btn audio-next-btn" aria-label="Next track" title="Next track">
+        <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <polygon points="4,5 15,12 4,19" />
+          <rect x="17" y="5" width="3" height="14" rx="1" />
+        </svg>
+      </button>
+    </div>
+
+    <div class="audio-now-playing" aria-live="polite">
+      <span id="audio-author" class="audio-author">Meydän</span>
+      <span class="audio-sep" aria-hidden="true">|</span>
+      <span id="audio-title" class="audio-title">Rain</span>
+      <canvas id="audio-visualizer" class="audio-visualizer" width="96" height="36" aria-hidden="true"></canvas>
+    </div>
+
+    <div class="audio-divider" aria-hidden="true"></div>
+
+    <div class="audio-volume-wrap">
+      <button type="button" id="audio-mute-btn" class="audio-icon-btn audio-mute-btn" aria-pressed="false" aria-label="Mute background music" title="Mute">
+        <svg class="icon-vol-on" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" stroke="none" />
+          <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+          <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+        </svg>
+        <svg class="icon-vol-off" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" stroke="none" />
+          <line x1="23" y1="9" x2="17" y2="15" />
+          <line x1="17" y1="9" x2="23" y2="15" />
+        </svg>
+      </button>
+      <input
+        id="audio-volume"
+        class="audio-volume-slider"
+        type="range"
+        min="0"
+        max="100"
+        value="45"
+        aria-label="Background music volume"
+      />
+    </div>
+  </aside>
+
   <!-- Fixed HUD overlay layer: panels fade & slide smoothly with scroll -->
   <main class="hud-layer" aria-label="Portfolio sections">
     <!-- 1. Short Introduction / About Me (boat pushes off past the cabin after opening vista pause) -->

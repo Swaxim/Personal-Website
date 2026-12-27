@@ -66,6 +66,23 @@ export const SITE_CONFIG = {
 
   footerText: "Built by Swaxim · Synced with GitHub",
 
+  // Background ambient music playlist (MP3 files inside ./assets/)
+  music: {
+    defaultVolume: 0.45,
+    tracks: [
+      {
+        author: "Meydän",
+        title: "Rain",
+        file: "Meydän - 07 - Rain (Hävor album) [Creative Commons - CC BY].mp3"
+      },
+      {
+        author: "Meydän",
+        title: "Freezing but Warm",
+        file: "Meydän - 03 - Freezing but Warm (Ambient) [Creative Commons - CC BY].mp3"
+      }
+    ]
+  },
+
   /**
    * Scroll timeline (single source of truth for both 3D animation & HUD panels).
    * - 0.00 → 0.05 : calm unobstructed opening vista pause
