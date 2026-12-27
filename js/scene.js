@@ -860,30 +860,30 @@ export async function initAlpineScene(canvas, timeline, { onReady, onError, onAt
     const snow = buildFallingSnow(THREE, softDiscTex, isMobile ? 180 : 320);
     scene.add(snow.points);
 
-    // Earlier, natural sweeping Centripetal S-shaped Boat Path: begins drifting smoothly into each island's lane well ahead of time (never abrupt!), then glides past its side!
+    // Centripetal Boat Path matching the exact blue-line blueprint: gentle left bow in cove neck -> wide smooth sweep RIGHT into open lake -> graceful curve back left past the Bell Tower Island's west harbor side -> straight north finale!
     const boatCurve = new THREE.CatmullRomCurve3([
       new THREE.Vector3(  2.1, 0.05,   47.6), // Moored beside opening wooden jetty
-      new THREE.Vector3(  0.6, 0.05,   -8.0), // Gliding cleanly out of narrowed opening cove
-      new THREE.Vector3( -6.5, 0.05,  -72.0), // Early gentle leftward drift right as cove widens
-      new THREE.Vector3(-19.5, 0.05, -104.0), // Earlier relaxed alignment ahead of Left Island (-44, -138)
-      new THREE.Vector3(-13.0, 0.05, -138.0), // Gliding naturally past Left Island's right side & already starting smooth drift right
-      new THREE.Vector3(  9.5, 0.05, -172.0), // Earlier relaxed alignment well ahead of 4x Bell Tower Island (+50, -244)
-      new THREE.Vector3( -4.8, 0.05, -214.0), // Passing gently along the left side right beside the Bell Tower harbor pier
-      new THREE.Vector3( -8.2, 0.05, -264.0), // Clearing western sanctuary cliffs cleanly
-      new THREE.Vector3( -8.0, 0.05, -326.0)  // Centered finale facing frozen ice, fishing camp & rocky Y-path
+      new THREE.Vector3( -3.8, 0.05,  -10.0), // Gentle left curve through narrowed opening cove neck
+      new THREE.Vector3( -5.2, 0.05,  -56.0), // Upper cove-neck left bend before opening out
+      new THREE.Vector3( 18.0, 0.05, -102.0), // Sweeping smoothly RIGHT out of the choke point
+      new THREE.Vector3( 34.0, 0.05, -152.0), // Wide rightmost arc across the open lake
+      new THREE.Vector3( 14.0, 0.05, -186.0), // Curving smoothly back left-north ahead of the 4x Right Island
+      new THREE.Vector3( -5.5, 0.05, -222.0), // Passing cleanly past the Bell Tower Island's western harbor pier
+      new THREE.Vector3( -8.2, 0.05, -274.0), // Straightening north alongside the western sanctuary cliffs
+      new THREE.Vector3( -8.0, 0.05, -326.0)  // Straight north finale facing frozen ice, fishing camp & rocky Y-path
     ], false, "centripetal");
 
-    // Matching earlier, effortless Centripetal S-shaped Camera Path: moves ahead of each island earlier & further back so it feels completely natural rather than forced!
+    // Matching Centripetal Camera Path tracing the exact blue-line blueprint without altering terrain!
     const camPosCurve = new THREE.CatmullRomCurve3([
       new THREE.Vector3(  0.0, 5.8,   73.5),  // Opening shot right behind hut, paths, log pile, dock & boat
-      new THREE.Vector3(  1.0, 6.0,    8.0),  // Low intimate glide through narrowed opening inlet
-      new THREE.Vector3( -4.0, 6.2,  -52.0),  // Early smooth drift left out of the choke point
-      new THREE.Vector3(-22.0, 6.3,  -84.0),  // Earlier natural approach in front of Left Island (54 units ahead)
-      new THREE.Vector3(-14.0, 6.3, -120.0),  // Smoothly slipping past Left Island's right side & drifting right early
-      new THREE.Vector3( 14.0, 6.2, -154.0),  // Earlier natural approach well in front of 4x Cathedral Bell Tower Island
-      new THREE.Vector3( -3.8, 6.2, -196.0),  // Gently gliding past the Bell Tower Island's left harbor pier side
-      new THREE.Vector3( -8.2, 6.1, -248.0),  // Smooth glide along western sanctuary cliffs
-      new THREE.Vector3( -8.0, 6.0, -304.0)   // Centered finale facing frozen ice, fishing camp, rocky Y-path & Center Mountain
+      new THREE.Vector3( -3.5, 6.0,   12.0),  // Gentle leftward curve through the narrow cove neck
+      new THREE.Vector3( -5.5, 6.2,  -38.0),  // Upper cove-neck left bend
+      new THREE.Vector3( 10.0, 6.2,  -86.0),  // Sweeping smoothly RIGHT as the lake opens wide
+      new THREE.Vector3( 36.0, 6.3, -138.0),  // Wide rightmost apex of the blue arc in open water
+      new THREE.Vector3( 22.0, 6.2, -176.0),  // Curving gracefully back left-north toward Right Island's west side
+      new THREE.Vector3( -4.2, 6.2, -212.0),  // Gliding cleanly past the Bell Tower Island's harbor pier side
+      new THREE.Vector3( -8.2, 6.1, -258.0),  // Straightening north alongside the western cliffs
+      new THREE.Vector3( -8.0, 6.0, -304.0)   // Straight north finale facing frozen ice, fishing camp, rocky Y-path & Center Mountain
     ], false, "centripetal");
 
     // Preallocated frustum-culling structures (zero per-frame GC allocations -> off-screen landmarks, lights & clouds are never rendered!)

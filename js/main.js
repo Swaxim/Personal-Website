@@ -1,4 +1,5 @@
 import { SITE_CONFIG } from "./config.js";
+import { initBackgroundAudio } from "./audio.js";
 import { initGitHubRepos } from "./github.js";
 import { initAlpineScene } from "./scene.js";
 
@@ -131,6 +132,7 @@ function scrollToProgress(targetP) {
 function bootstrap() {
   hydrateContent(SITE_CONFIG);
   initGitHubRepos(SITE_CONFIG);
+  initBackgroundAudio(SITE_CONFIG.music);
 
   const stageEl = document.getElementById("scene-stage");
   const canvas = document.getElementById("webgl-canvas");
