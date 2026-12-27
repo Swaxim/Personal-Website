@@ -132,7 +132,7 @@ function scrollToProgress(targetP) {
 function bootstrap() {
   hydrateContent(SITE_CONFIG);
   initGitHubRepos(SITE_CONFIG);
-  initBackgroundAudio(SITE_CONFIG.music);
+  const audioHandle = initBackgroundAudio(SITE_CONFIG.music);
 
   const stageEl = document.getElementById("scene-stage");
   const loadingScreen = document.getElementById("loading-screen");
@@ -295,6 +295,7 @@ function bootstrap() {
     if (Math.abs(targetProgress - smoothProgress) < 0.0002) smoothProgress = targetProgress;
 
     sceneHandle?.setProgress(smoothProgress);
+    audioHandle?.setProgress(smoothProgress);
     updateHud(smoothProgress);
     requestAnimationFrame(tick);
   };

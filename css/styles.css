@@ -681,13 +681,6 @@ body.crt-on .chapter-rail ol::before {
   );
 }
 
-body.crt-on .audio-player {
-  left: max(54px, 3.8vw, env(safe-area-inset-left));
-  bottom: max(36px, 3.6vh, env(safe-area-inset-bottom));
-  transform-origin: left bottom;
-  transform: perspective(950px) rotateY(5.2deg) rotateX(3.8deg) rotateZ(1.0deg);
-}
-
 body.crt-on .scroll-cue {
   bottom: max(34px, 3.2vh, env(safe-area-inset-bottom));
   transform-origin: center bottom;
@@ -1363,12 +1356,13 @@ body.crt-on .scroll-cue.hidden {
 /* --------------------------------------------------------------------------
    Bottom-Left Background Audio Capsule
    Apple Liquid Glass capsule silhouette WITHOUT liquid refraction/blur effects,
-   styled in the site's live light-themed palette (--glass-bg, teal, gold, ink).
+   behaving identically to the top-right CRT / UI chrome buttons.
    -------------------------------------------------------------------------- */
 .audio-player {
+  pointer-events: auto;
   position: fixed;
   left: max(22px, env(safe-area-inset-left));
-  bottom: max(20px, env(safe-area-inset-bottom));
+  bottom: max(18px, env(safe-area-inset-bottom));
   z-index: 30;
   display: inline-flex;
   align-items: center;
@@ -1379,8 +1373,10 @@ body.crt-on .scroll-cue.hidden {
   border: 1px solid var(--glass-border);
   box-shadow:
     0 0 0 1px var(--glass-outline),
-    0 10px 26px rgba(24, 34, 58, 0.14);
-  background: var(--glass-bg-strong);
+    0 8px 22px rgba(20, 52, 64, 0.1),
+    -1px 0 0 rgba(218, 96, 72, 0.16),
+    1px 0 0 rgba(56, 178, 198, 0.18);
+  background: rgba(248, 252, 253, 0.72);
   color: var(--ink-primary);
   font-family: var(--font-display);
   overflow: hidden;
@@ -1388,18 +1384,52 @@ body.crt-on .scroll-cue.hidden {
     opacity 0.35s var(--ease-smooth),
     background 0.25s var(--ease-smooth),
     box-shadow 0.25s var(--ease-smooth),
-    transform 0.25s var(--ease-smooth);
+    transform 0.45s var(--ease-smooth),
+    left 0.45s var(--ease-smooth),
+    bottom 0.45s var(--ease-smooth);
+}
+
+body.crt-on .audio-player {
+  left: max(54px, 3.8vw, env(safe-area-inset-left));
+  bottom: max(36px, 3.6vh, env(safe-area-inset-bottom));
+  transform-origin: left bottom;
+  transform: perspective(950px) rotateY(5.2deg) rotateX(3.8deg) rotateZ(1.0deg);
+}
+
+body.crt-on .audio-player::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(16, 40, 50, 0.09) 0px,
+    rgba(16, 40, 50, 0.09) 1px,
+    transparent 1px,
+    transparent 3px
+  );
+}
+
+.audio-player > * {
+  position: relative;
+  z-index: 1;
 }
 
 .audio-player:hover {
   background: var(--glass-bg-strong);
+  transform: translateY(-1px);
   box-shadow:
     0 0 0 1px var(--glass-outline),
-    0 14px 30px rgba(24, 34, 58, 0.18);
+    0 10px 26px rgba(20, 52, 64, 0.14);
+}
+
+body.crt-on .audio-player:hover {
+  transform: perspective(950px) rotateY(5.2deg) rotateX(3.8deg) rotateZ(1.0deg) translateY(-1px);
 }
 
 body.ui-hidden .audio-player {
-  opacity: 0.48;
+  opacity: 0.54;
 }
 
 body.ui-hidden .audio-player:hover,
