@@ -59,7 +59,7 @@ export const SITE_CONFIG = {
     {
       label: "Email",
       value: "bryant30706@gmail.com",
-      href: mailto:bryant30706@gmail.com,
+      href: "mailto:bryant30706@gmail.com"
     }
   ],
 
