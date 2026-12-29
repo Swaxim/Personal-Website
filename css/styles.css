@@ -266,8 +266,8 @@ body.ui-hidden .top-chrome:focus-within {
   border: 1px solid var(--glass-border);
   outline: 1px solid var(--glass-outline);
   background: rgba(248, 252, 253, 0.72);
-  backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
   color: var(--ink-primary);
   font-family: var(--font-mono);
   font-size: 0.73rem;
@@ -382,8 +382,8 @@ body.vista-pure .chapter-rail {
   background: rgba(248, 252, 253, 0.54);
   border: 1px solid rgba(255, 255, 255, 0.68);
   outline: 1px solid rgba(28, 70, 86, 0.16);
-  backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
 }
 
 .rail-btn {
@@ -507,8 +507,19 @@ body.vista-pure .chapter-rail {
   padding: clamp(68px, 8vh, 96px) clamp(24px, 5vw, 72px);
   opacity: 0;
   visibility: hidden;
+  transform: translate3d(0, 18px, 0);
   pointer-events: none;
   will-change: opacity, transform;
+  transition:
+    opacity 0.24s var(--ease-smooth),
+    transform 0.28s var(--ease-smooth),
+    visibility 0.24s var(--ease-smooth);
+}
+
+.hud-section.is-visible {
+  opacity: 1;
+  visibility: visible;
+  transform: translate3d(0, 0, 0);
 }
 
 .hud-section-hero {
@@ -539,8 +550,8 @@ body.vista-pure .chapter-rail {
   position: relative;
   border-radius: 0;
   background: var(--glass-bg);
-  backdrop-filter: blur(14px) saturate(116%);
   -webkit-backdrop-filter: blur(14px) saturate(116%);
+  backdrop-filter: blur(14px) saturate(116%);
   border: 1px solid var(--glass-border);
   outline: 1px solid var(--glass-outline);
   box-shadow: var(--glass-shadow);
@@ -584,17 +595,17 @@ body.crt-on .hud-card::before {
   z-index: 5;
   background:
     /* Top-left */
-    linear-gradient(to right, var(--accent-teal) 0 12px, transparent 12px) top left / 14px 2px no-repeat,
-    linear-gradient(to bottom, var(--accent-teal) 0 12px, transparent 12px) top left / 2px 14px no-repeat,
+    linear-gradient(to right, var(--accent-teal) 0%, var(--accent-teal) 12px, transparent 12px) top left / 14px 2px no-repeat,
+    linear-gradient(to bottom, var(--accent-teal) 0%, var(--accent-teal) 12px, transparent 12px) top left / 2px 14px no-repeat,
     /* Top-right */
-    linear-gradient(to left, var(--accent-gold) 0 12px, transparent 12px) top right / 14px 2px no-repeat,
-    linear-gradient(to bottom, var(--accent-gold) 0 12px, transparent 12px) top right / 2px 14px no-repeat,
+    linear-gradient(to left, var(--accent-gold) 0%, var(--accent-gold) 12px, transparent 12px) top right / 14px 2px no-repeat,
+    linear-gradient(to bottom, var(--accent-gold) 0%, var(--accent-gold) 12px, transparent 12px) top right / 2px 14px no-repeat,
     /* Bottom-left */
-    linear-gradient(to right, var(--accent-gold) 0 12px, transparent 12px) bottom left / 14px 2px no-repeat,
-    linear-gradient(to top, var(--accent-gold) 0 12px, transparent 12px) bottom left / 2px 14px no-repeat,
+    linear-gradient(to right, var(--accent-gold) 0%, var(--accent-gold) 12px, transparent 12px) bottom left / 14px 2px no-repeat,
+    linear-gradient(to top, var(--accent-gold) 0%, var(--accent-gold) 12px, transparent 12px) bottom left / 2px 14px no-repeat,
     /* Bottom-right */
-    linear-gradient(to left, var(--accent-teal) 0 12px, transparent 12px) bottom right / 14px 2px no-repeat,
-    linear-gradient(to top, var(--accent-teal) 0 12px, transparent 12px) bottom right / 2px 14px no-repeat;
+    linear-gradient(to left, var(--accent-teal) 0%, var(--accent-teal) 12px, transparent 12px) bottom right / 14px 2px no-repeat,
+    linear-gradient(to top, var(--accent-teal) 0%, var(--accent-teal) 12px, transparent 12px) bottom right / 2px 14px no-repeat;
 }
 
 /* Subtle horizontal RGB phosphor text fringing on card headings when CRT is ON */
@@ -1647,7 +1658,7 @@ body.ui-hidden .audio-player:focus-within {
   .hud-section {
     align-items: flex-end;
     justify-content: center;
-    padding: 68px 14px max(78px, calc(66px + env(safe-area-inset-bottom)));
+    padding: 68px 14px max(78px, 66px + env(safe-area-inset-bottom));
   }
 
   .audio-player {
@@ -1672,7 +1683,7 @@ body.ui-hidden .audio-player:focus-within {
   }
 
   .scroll-cue {
-    bottom: max(72px, calc(62px + env(safe-area-inset-bottom)));
+    bottom: max(72px, 62px + env(safe-area-inset-bottom));
   }
 
   /* Gentler CRT tube curvature & safe-area inset on compact mobile screens */
@@ -1721,12 +1732,10 @@ body.ui-hidden .audio-player:focus-within {
     max-height: 58dvh;
     padding: 20px 18px;
     touch-action: pan-y;
-    -webkit-overflow-scrolling: touch;
   }
 
   .repos-list {
     max-height: 28dvh;
-    -webkit-overflow-scrolling: touch;
   }
 
   .chrome-pill {
