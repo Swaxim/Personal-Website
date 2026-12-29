@@ -48,6 +48,7 @@ export function initBackgroundAudio(musicConfig) {
   let currentIndex = 0;
   let isPlaying = false;
   let userPaused = false;
+  let pausedByBackground = false;
   let awaitingGesture = false;
   let browserAutoplayMuted = false;
 
@@ -510,6 +511,51 @@ export function initBackgroundAudio(musicConfig) {
     }
   };
   requestAnimationFrame(drawVisualizer);
+
+  // Stop music & Web Audio immediately when the tab/browser is backgrounded or closed on mobile (iOS Safari / Android)
+  const suspendForBackground = ({ closing = false } = {}) => {
+    if (isPlaying && !userPaused) {
+      pausedByBackground = !closing;
+    }
+    try {
+      audio.pause();
+    } catch {
+      // Ignore
+    }
+    if (audioCtx && audioCtx.state === "running") {
+      audioCtx.suspend().catch(() => {});
+    }
+    if (closing) {
+      isPlaying = false;
+      applyGain();
+    }
+  };
+
+  const resumeFromBackground = () => {
+    if (!pausedByBackground || userPaused) return;
+    pausedByBackground = false;
+    attemptPlay({ fromUserGesture: graphConnected });
+  };
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      suspendForBackground({ closing: false });
+    } else {
+      resumeFromBackground();
+    }
+  });
+
+  window.addEventListener("pagehide", (e) => {
+    suspendForBackground({ closing: !e.persisted });
+  });
+
+  document.addEventListener("freeze", () => {
+    suspendForBackground({ closing: false });
+  });
+
+  window.addEventListener("beforeunload", () => {
+    suspendForBackground({ closing: true });
+  });
 
   // Load first track, sync UI, and start background music immediately unless user previously paused it
   loadTrack(0);

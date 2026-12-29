@@ -111,13 +111,13 @@ function hydrateContent(config) {
 }
 
 /**
- * Smooth trapezoidal visibility curve for scroll-driven HUD chapters.
+ * Discrete crisp visibility window for scroll-driven HUD chapters:
+ * Pops straight to full opacity in 1 scroll (never stuck half-transparent between scroll stops!).
  */
-function chapterVisibility(p, ch) {
-  if (!ch.sectionId) return 0;
-  const fadeIn = smoothstep(ch.fadeInStart, ch.holdStart, p);
-  const fadeOut = ch.holdEnd >= 1.0 ? 1.0 : 1.0 - smoothstep(ch.holdEnd, ch.fadeOutEnd, p);
-  return fadeIn * fadeOut;
+function isChapterVisible(p, ch) {
+  if (!ch.sectionId) return false;
+  const end = ch.holdEnd >= 1.0 ? 1.05 : ch.fadeOutEnd;
+  return p >= ch.fadeInStart && p <= end;
 }
 
 function getMaxScroll() {
@@ -248,18 +248,12 @@ function bootstrap() {
     document.body.classList.toggle("vista-pure", isPureVista);
     scrollCue?.classList.toggle("hidden", !isPureVista);
 
-    // Animate each HUD section card smoothly in and out
+    // Pop each HUD section card cleanly in/out in 1 scroll (always full opacity when visible, never half-transparent!)
     for (let i = 0; i < sectionNodes.length; i++) {
       const { ch, el } = sectionNodes[i];
-      const vis = chapterVisibility(p, ch);
-      const beforeHold = p < ch.holdStart;
-      const offsetDir = beforeHold ? 22 : -18;
-      const yShift = (1 - vis) * offsetDir;
-
-      el.style.opacity = vis.toFixed(3);
-      el.style.transform = `translate3d(0, ${yShift.toFixed(1)}px, 0)`;
-      el.style.visibility = vis > 0.01 ? "visible" : "hidden";
-      el.classList.toggle("is-interactive", vis > 0.35);
+      const visible = isChapterVisible(p, ch);
+      el.classList.toggle("is-visible", visible);
+      el.classList.toggle("is-interactive", visible);
     }
 
     // Highlight closest active dot on the vertical chapter rail
