@@ -51,6 +51,8 @@ export function initBackgroundAudio(musicConfig) {
   let pausedByBackground = false;
   let awaitingGesture = false;
   let browserAutoplayMuted = false;
+  let playInFlight = false;
+  const isTouchMobile = window.matchMedia("(pointer: coarse)").matches;
 
   try {
     if (localStorage.getItem(AUTOPLAY_STORAGE_KEY) === "0") {
@@ -70,8 +72,7 @@ export function initBackgroundAudio(musicConfig) {
 
   // HTMLAudioElement driving the continuous playlist
   const audio = new Audio();
-  audio.preload = "auto";
-  audio.autoplay = true;
+  audio.preload = isTouchMobile ? "metadata" : "auto";
   if (window.location.protocol !== "file:") {
     audio.crossOrigin = "anonymous";
   }
@@ -227,19 +228,21 @@ export function initBackgroundAudio(musicConfig) {
   };
 
   const attemptPlay = async ({ fromUserGesture = false } = {}) => {
-    if (fromUserGesture) {
-      browserAutoplayMuted = false;
-      ensureAudioGraph();
-    }
-    if (audioCtx && audioCtx.state === "suspended") {
-      try {
-        await audioCtx.resume();
-      } catch {
-        // Ignore resume failure prior to gesture
-      }
-    }
-    applyGain();
+    if (playInFlight) return false;
+    playInFlight = true;
     try {
+      if (fromUserGesture) {
+        browserAutoplayMuted = false;
+        ensureAudioGraph();
+      }
+      if (audioCtx && audioCtx.state === "suspended") {
+        try {
+          await audioCtx.resume();
+        } catch {
+          // Ignore resume failure prior to gesture
+        }
+      }
+      applyGain();
       await audio.play();
       isPlaying = true;
       awaitingGesture = browserAutoplayMuted;
@@ -248,9 +251,9 @@ export function initBackgroundAudio(musicConfig) {
       syncVolumeUI();
       return true;
     } catch {
-      // If browser autoplay policy blocks unmuted playback on initial entry, immediately start muted
-      // so the track is already running and unmutes instantaneously on the first click/tap/keypress!
-      if (!fromUserGesture && !userPaused) {
+      // On desktop only, if unmuted autoplay is blocked, start muted so first click unmutes immediately.
+      // On mobile/touch devices, wait cleanly for the first tap instead of muted-play (avoids iOS/Android spurious ended loops).
+      if (!fromUserGesture && !userPaused && !isTouchMobile) {
         try {
           browserAutoplayMuted = true;
           audio.muted = true;
@@ -268,11 +271,13 @@ export function initBackgroundAudio(musicConfig) {
       awaitingGesture = !userPaused;
       syncPlayUI();
       return false;
+    } finally {
+      playInFlight = false;
     }
   };
 
   // Unlock full unmuted audio & live FFT visualizer automatically on the very first user gesture
-  const gestureEvents = ["pointerdown", "mousedown", "click", "touchstart", "touchend", "keydown"];
+  const gestureEvents = ["pointerdown", "touchend", "keydown"];
   const handleFirstGesture = async (e) => {
     // Let play/next/mute buttons handle their own click cleanly without double-toggling
     if (e?.target && (playBtn?.contains(e.target) || nextBtn?.contains(e.target) || muteBtn?.contains(e.target))) {
@@ -282,6 +287,7 @@ export function initBackgroundAudio(musicConfig) {
       detachGestureUnlock();
       return;
     }
+    if (playInFlight) return;
     if (isPlaying && !browserAutoplayMuted) {
       if (!graphConnected) {
         ensureAudioGraph();
@@ -307,15 +313,20 @@ export function initBackgroundAudio(musicConfig) {
 
   gestureEvents.forEach((ev) => window.addEventListener(ev, handleFirstGesture, { capture: true, passive: true }));
 
-  // Retry immediate unmuted autoplay once metadata/audio buffer is ready on initial load
-  audio.addEventListener("canplay", () => {
-    if (!isPlaying && !userPaused) {
-      attemptPlay({ fromUserGesture: false });
-    }
-  }, { once: true });
+  // Retry immediate unmuted autoplay once metadata/audio buffer is ready on desktop
+  if (!isTouchMobile) {
+    audio.addEventListener("canplay", () => {
+      if (!isPlaying && !userPaused) {
+        attemptPlay({ fromUserGesture: false });
+      }
+    }, { once: true });
+  }
 
-  // Advance seamlessly to next track when current song ends
+  // Advance seamlessly to next track ONLY when the current song genuinely finished playing
+  // (prevents mobile browsers from rapidly ping-ponging tracks on spurious 0-second ended events!)
   audio.addEventListener("ended", () => {
+    const validEnd = Number.isFinite(audio.duration) && audio.duration > 2.0 && audio.currentTime >= audio.duration - 1.5;
+    if (!validEnd) return;
     loadTrack(currentIndex + 1);
     if (!userPaused) {
       attemptPlay({ fromUserGesture: graphConnected });
@@ -557,12 +568,17 @@ export function initBackgroundAudio(musicConfig) {
     suspendForBackground({ closing: true });
   });
 
-  // Load first track, sync UI, and start background music immediately unless user previously paused it
+  // Load first track, sync UI, and start background music immediately on desktop (on mobile, wait cleanly for first tap)
   loadTrack(0);
   syncVolumeUI();
   syncPlayUI();
   if (!userPaused) {
-    attemptPlay({ fromUserGesture: false });
+    if (!isTouchMobile) {
+      attemptPlay({ fromUserGesture: false });
+    } else {
+      awaitingGesture = true;
+      syncPlayUI();
+    }
   } else {
     detachGestureUnlock();
   }

@@ -6,13 +6,13 @@ export const SITE_CONFIG = {
   githubUsername: "Swaxim",
   displayName: "Swaxim",
   eyebrow: "PERSONAL PORTFOLIO",
-  tagline: "University student building thoughtful web projects, interactive experiences, and everyday tools.",
+  tagline: "University student building thoughtful projects, interactive experiences, and everyday tools.",
   location: "University Student",
   status: "Open to learn & collaborate",
 
   // About / Short Introduction (bio falls back to these paragraphs; live GitHub profile data also enriches stats)
   aboutParagraphs: [
-    "Hey, I'm Swaxim — a typical university student who enjoys turning curious ideas into clean, interactive web experiences.",
+    "Hey, I'm Bryant — a typical university student who enjoys turning ideas into clean, thoughtful projects.",
     "This site is built as a quiet journey across an alpine lake: scroll slowly to drift past the cabin, inspect what I'm learning, browse repositories synced live from GitHub, and watch the sun rise behind the peak."
   ],
   highlights: [
@@ -42,7 +42,7 @@ export const SITE_CONFIG = {
   repos: {
     excludeForks: true,
     excludeArchived: true,
-    featuredNames: [], // e.g. ["Notes", "Personal-Website"] to always float favorites near the top
+    featuredNames: [],
     cacheMinutes: 10,
     fallbackJsonPath: "./data/repos.json"
   },
